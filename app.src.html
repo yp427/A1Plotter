@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A1 Plotter</title>
+<style>
+  :root { --bg:#f6f5f2; --panel:#fff; --ink:#1d1d1f; --mute:#6b6b70; --line:#e3e1dc; --accent:#2c4bd6; --warn:#c2410c; --ok:#15803d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  .app { display:grid; grid-template-columns: 340px 1fr; height:100vh; }
+  aside { background:var(--panel); border-right:1px solid var(--line); overflow-y:auto; padding:14px 16px 40px; }
+  main { display:flex; flex-direction:column; min-width:0; }
+  h1 { font-size:16px; margin:0 0 10px; letter-spacing:.2px; }
+  details { border-top:1px solid var(--line); padding:8px 0; }
+  details[open] { padding-bottom:12px; }
+  summary { cursor:pointer; font-weight:600; padding:4px 0; list-style:none; display:flex; justify-content:space-between; }
+  summary::after { content:"+"; color:var(--mute); } details[open] summary::after { content:"–"; }
+  .row { display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-top:8px; }
+  .row.three { grid-template-columns: 1fr 1fr 1fr; }
+  label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--mute); }
+  label.check { flex-direction:row; align-items:center; gap:6px; color:var(--ink); font-size:13px; }
+  input[type=number], select { width:100%; padding:6px 7px; border:1px solid var(--line); border-radius:6px; font:inherit; color:var(--ink); background:#fff; }
+  button { padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff; font:inherit; cursor:pointer; color:var(--ink); }
+  button:hover { border-color:#c9c6bf; } button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .btns { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .tip { font-size:12px; color:var(--mute); margin-top:6px; padding-left:8px; border-left:2px solid var(--line); }
+  .drop { border:1.5px dashed #c9c6bf; border-radius:10px; padding:16px; text-align:center; color:var(--mute); cursor:pointer; margin-bottom:6px; }
+  .drop.over { border-color:var(--accent); color:var(--accent); }
+  .file { font-size:12px; color:var(--mute); word-break:break-all; }
+  .warns { margin-top:6px; font-size:12px; color:var(--warn); }
+  .bar { display:flex; flex-wrap:wrap; gap:16px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel); font-size:13px; }
+  .bar b { font-variant-numeric: tabular-nums; }
+  .status { margin-left:auto; font-weight:600; }
+  .status.ok { color:var(--ok); } .status.bad { color:var(--warn); }
+  .stage { flex:1; position:relative; min-height:0; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; }
+  .legend { position:absolute; right:16px; bottom:12px; font-size:12px; color:var(--mute); display:flex; gap:14px; background:rgba(246,245,242,.85); padding:4px 8px; border-radius:6px; }
+  .sw { display:inline-block; width:14px; height:3px; vertical-align:middle; margin-right:4px; }
+  .lock { display:flex; align-items:end; }
+  [hidden] { display:none !important; }
+  .ink { margin-top:8px; display:grid; gap:8px; }
+  #thinRow { margin-top:10px; }
+  .slnum { display:grid; grid-template-columns:1fr 64px auto; gap:6px; align-items:center; margin-top:4px; font-size:12px; color:var(--mute); }
+  .ink input[type=range] { width:100%; }
+  .seg { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:6px; }
+  .seg button { display:flex; flex-direction:column; align-items:center; gap:2px; padding:6px 4px; color:var(--mute); font-size:12px; }
+  .seg button svg { width:100%; height:30px; }
+  .seg button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:#f1f4ff; }
+  .revert { width:100%; margin-top:8px; background:#fdecec; border-color:#f6caca; color:#8a1c1c; }
+  .revert:hover { background:#fbdede; border-color:#efb3b3; }
+  #exportBtn { width:100%; margin-top:10px; padding:9px 10px; font-weight:600; }
+  #expNote { margin-top:6px; }
+</style>
+</head>
+<body>
+<div class="app">
+<aside>
+  <h1>A1 Plotter</h1>
+  <div class="drop" id="drop">Drop an SVG, PNG or JPEG here, or click to choose</div>
+  <input type="file" id="fileIn" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp" hidden>
+  <div class="file" id="fileName"></div>
+  <div class="warns" id="warns"></div>
+  <div class="ink" id="inkBox" hidden>
+    <label>Ink: anything darker than <b id="thrVal">50%</b><input type="range" id="thr" min="5" max="95" step="1" value="50"></label>
+    <label id="smoothRow" hidden>Smooth curves <b id="smoothVal">40%</b><input type="range" id="smooth" min="0" max="100" step="1" value="40"></label>
+    <label id="speckRow" hidden>Ignore specks smaller than <b id="speckVal">6 px</b><input type="range" id="speck" min="0" max="200" step="1" value="6"></label>
+  </div>
+
+  <details open><summary>Size and position</summary>
+    <div class="row three">
+      <label><span id="wLab">Width (mm)</span><input type="number" id="w" step="0.5" min="0.1"></label>
+      <label><span id="hLab">Height (mm)</span><input type="number" id="h" step="0.5" min="0.1"></label>
+      <label>Units<select id="unit"><option value="mm">mm</option><option value="pct">percent</option></select></label>
+    </div>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="uniform" checked> Uniform (keep proportions)</label>
+      <div class="file" id="origSize" style="align-self:center"></div>
+    </div>
+    <div class="row">
+      <label>Centre X (mm)<input type="number" id="cx" step="0.5"></label>
+      <label>Centre Y (mm)<input type="number" id="cy" step="0.5"></label>
+    </div>
+    <div class="row">
+      <label>Rotate (°)<input type="number" id="rotDeg" step="1" value="0"></label>
+      <div class="lock btns" style="margin:0"><button id="rotL" title="Rotate 90° left">⟲ 90</button><button id="rotR" title="Rotate 90° right">⟳ 90</button></div>
+    </div>
+    <div class="btns">
+      <button id="mirX">Mirror ↔</button><button id="mirY">Mirror ↕</button>
+      <button id="fit">Fit</button><button id="centre">Centre</button>
+    </div>
+    <button id="revert" class="revert">Revert to original</button>
+    <div class="tip">Drag the drawing on the preview to move it; drag a handle to resize. Hold Shift while dragging to flip Uniform for that drag. Fit makes it as large as it can be, centred on the bed. Revert restores the SVG's own size, no rotation or mirroring, centred.</div>
+  </details>
+
+  <details open><summary>Lines</summary>
+    <div class="seg" id="lineMode" role="radiogroup" aria-label="How to draw lines">
+      <button data-v="centre" aria-pressed="true" title="Pen follows the centre of each line">
+        <svg viewBox="0 0 64 28"><path d="M6 20 C22 2 42 26 58 8" stroke="#d8d5ce" stroke-width="11" fill="none" stroke-linecap="round"/><path d="M6 20 C22 2 42 26 58 8" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+        <span>Centre</span></button>
+      <button data-v="outline" aria-pressed="false" title="Keep the line's width: draw its edge only">
+        <svg viewBox="0 0 64 28"><path d="M6 20 C22 2 42 26 58 8" stroke="currentColor" stroke-width="12.6" fill="none" stroke-linecap="round"/><path d="M6 20 C22 2 42 26 58 8" stroke="#fff" stroke-width="9.4" fill="none" stroke-linecap="round"/></svg>
+        <span>Outline</span></button>
+      <button data-v="filled" aria-pressed="false" title="Keep the line's width: edge plus fill">
+        <svg viewBox="0 0 64 28"><defs><pattern id="hp" width="2.6" height="2.6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.1" height="2.6" fill="currentColor"/></pattern></defs><path d="M6 20 C22 2 42 26 58 8" stroke="currentColor" stroke-width="12.6" fill="none" stroke-linecap="round"/><path d="M6 20 C22 2 42 26 58 8" stroke="#fff" stroke-width="9.4" fill="none" stroke-linecap="round"/><path d="M6 20 C22 2 42 26 58 8" stroke="url(#hp)" stroke-width="9.4" fill="none" stroke-linecap="round"/></svg>
+        <span>Filled</span></button>
+    </div>
+    <div class="file" id="lineNote"></div>
+    <div id="thinRow">
+      <label for="thin">Single-line shapes: <b id="thinVal">off</b></label>
+      <div class="slnum"><input type="range" id="thin" min="0" max="10" step="0.1" value="0"><input type="number" id="thinNum" min="0" max="10" step="0.1" value="0" aria-label="Single-line shapes, mm"><span>mm</span></div>
+    </div>
+    <div class="file" id="thinNote"></div>
+  </details>
+
+  <details open id="fillSec"><summary>Fill</summary>
+    <div class="row">
+      <label>Pattern<select id="pattern"><option value="none">None (outlines only)</option><option value="hatch" selected>Hatching</option><option value="cross">Crosshatch</option></select></label>
+      <label class="fillOpt">Which shapes<select id="fillWhich"><option value="svg">Follow the SVG</option><option value="all">All closed shapes</option></select></label>
+    </div>
+    <div class="row fillOpt lineFillOpt">
+      <label>Density (pen widths)<input type="number" id="density" step="0.1" min="0.5" value="1"></label>
+      <label>Angle (°)<input type="number" id="angle" step="1" value="45"></label>
+    </div>
+    <div class="tip fillOpt lineFillOpt" id="spacingTip"></div>
+    <div class="row crossOnly fillOpt">
+      <label>Second angle (+°)<input type="number" id="crossDelta" step="1" value="90"></label>
+      <label>Passes<select id="passes"><option value="2">2</option><option value="3">3</option></select></label>
+    </div>
+    <div class="row fillOpt lineFillOpt">
+      <label>Inset (pen widths)<input type="number" id="insetW" step="0.1" value="0.5"></label>
+      <label>Direction<select id="dir"><option value="bf">Back and forth</option><option value="one">One way</option></select></label>
+    </div>
+    <div class="row fillOpt">
+      <label class="check"><input type="checkbox" id="outline" checked> Outline</label>
+      <label class="check"><input type="checkbox" id="connect" checked> Connect lines</label>
+    </div>
+    <div class="tip fillOpt">Connect: the joining moves leave marks along the shape's edge; keep Outline on to hide them.</div>
+    <div class="tip fillOpt">Direction: if back and forth looks striped, try one way.</div>
+    <div class="tip crossOnly fillOpt">Crosshatch with 3 passes over dense spacing puts a lot of ink in one spot; check the paper can take it.</div>
+    <button class="revert" data-revert="fillSec">Revert to defaults</button>
+  </details>
+
+  <details id="penSec"><summary>Pen</summary>
+    <div class="row">
+      <label>Preset<select id="preset"></select></label>
+      <label>Line width (mm)<input type="number" id="penW" step="0.05" min="0.05"></label>
+    </div>
+    <div class="row">
+      <label>Draw speed (mm/s)<input type="number" id="speed" step="1" min="1"></label>
+      <label>Acceleration<input type="number" id="accel" step="100" min="100"></label>
+    </div>
+    <div class="row">
+      <label>Pen-down dwell (s)<input type="number" id="dwell" step="0.05" min="0"></label>
+      <label>Lift speed (mm/s)<input type="number" id="lift" step="1" min="1"></label>
+    </div>
+    <div class="row">
+      <label>Tip offset X (mm)<input type="number" id="tipX" step="0.1" value="0"></label>
+      <label>Tip offset Y (mm)<input type="number" id="tipY" step="0.1" value="0"></label>
+    </div>
+    <div class="tip">Tip offset: where this pen draws compared with the reference pen (BIC ballpoint = 0, 0). Milwaukee fine-tip marker: 0.5, −4.5.</div>
+    <div class="tip">Ballpoints: ink the ball on scrap first; 5–6 sheets underneath help them start.</div>
+    <button class="revert" data-revert="penSec">Revert to defaults</button>
+  </details>
+
+  <details id="machSec"><summary>Machine</summary>
+    <div class="row">
+      <label>Bed width (mm)<input type="number" id="bedW" step="1" value="180"></label>
+      <label>Bed depth (mm)<input type="number" id="bedH" step="1" value="180"></label>
+    </div>
+    <div class="row">
+      <label>Pen offset left (mm)<input type="number" id="offX" step="0.5" value="19"></label>
+      <label>Pen offset front (mm)<input type="number" id="offY" step="0.5" value="21"></label>
+    </div>
+    <div class="row">
+      <label>Safety margin (mm)<input type="number" id="margin" step="1" value="5"></label>
+      <label>Pen-up clearance (mm)<input type="number" id="clear" step="0.5" value="2"></label>
+    </div>
+    <div class="tip">The pen can't reach the bed's right and back edges: it sits left of and in front of the nozzle. Pen-up height is 2 mm above the paper: tape the paper flat.</div>
+    <button class="revert" data-revert="machSec">Revert to defaults</button>
+  </details>
+
+  <details open id="expSec"><summary>Export</summary>
+    <div class="row">
+      <label>Pen insert<select id="insMode"><option value="wait">Timed wait</option><option value="pause">Printer pause</option></select></label>
+      <label id="waitRow">Wait (s)<input type="number" id="waitS" step="1" min="1" value="10"></label>
+      <label id="pauseTRow" hidden>Nozzle during pause (°C)<input type="number" id="pauseT" step="5" min="0" max="120" value="0"></label>
+    </div>
+    <div class="row">
+      <label>Cue<select id="cue"><option value="wiggle">Head nudge</option><option value="beep">Beep</option><option value="none">None</option></select></label>
+      <label class="check" style="align-self:end;padding-bottom:6px"><input type="checkbox" id="placement" checked> Placement check</label>
+    </div>
+    <div class="tip" id="pauseTip" hidden>Printer pause: resume from the printer screen or Studio. The firmware heats the nozzle during a pause. 0 leaves it alone; 40–50 °C tests holding it low (untested).</div>
+    <div class="tip">Head nudge: the head parks at the centre, then moves 10 mm right and back once. The wait starts when it stops: insert the pen and count down. It doesn't move again until the wait is over. Beep is silent if the printer's sounds are off.</div>
+    <div class="tip">Placement check: before drawing, the raised pen traces the drawing's outer box so you can see where it lands on the paper.</div>
+    <button class="primary" id="exportBtn" disabled>Export .gcode.3mf</button>
+    <div class="warns" id="expWarn"></div>
+    <div class="file" id="expNote"></div>
+    <div class="tip">In Bambu Studio: open the file, then Send. Tape the paper down first; insert the pen when the head stops at the centre.</div>
+    <button class="revert" data-revert="expSec">Revert to defaults</button>
+  </details>
+</aside>
+
+<main>
+  <div class="bar">
+    <span>Size <b id="sSize">–</b></span>
+    <span>Line <b id="sDraw">–</b></span>
+    <span>Pen lifts <b id="sLifts">–</b></span>
+    <span>Time <b id="sTime">–</b></span>
+    <span class="status" id="sStatus"></span>
+  </div>
+  <div class="stage">
+    <canvas id="cv"></canvas>
+    <div class="legend">
+      <span><span class="sw" style="background:#1d1d1f"></span>pen down</span>
+      <span><span class="sw" style="background:#f0a0a0"></span>travel</span>
+      <span><span class="sw" style="background:#15803d"></span>plotting area</span>
+      <label class="check" style="font-size:12px"><input type="checkbox" id="showTravel" checked> show travel</label>
+    </div>
+  </div>
+</main>
+</div>
+
+<script>
+/*SVGIMPORT*/
+</script>
+<script>
+/*FILL*/
+</script>
+<script>
+/*STROKE*/
+</script>
+<script>
+/*TRACE*/
+</script>
+<script>
+/*SMOOTH*/
+</script>
+<script>
+/*THIN*/
+</script>
+<script>
+/*TEMPLATE*/
+</script>
+<script>
+/*EXPORT*/
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const PRESETS = {
+  fine:   { name: "Fine: ballpoint, pencil, fineliner", penW: 0.30, speed: 15, accel: 1500, dwell: 0.2, lift: 30 },
+  medium: { name: "Medium: thin Sharpie, thin Crayola (untested)", penW: 0.8, speed: 20, accel: 1500, dwell: 0, lift: 30 },
+  broad:  { name: "Broad: Sharpie, Crayola, highlighter (untested)", penW: 2.0, speed: 20, accel: 1500, dwell: 0, lift: 30 },
+};
+for (const [k, p] of Object.entries(PRESETS)) $("preset").add(new Option(p.name, k));
+function applyPreset() { const p = PRESETS[$("preset").value]; for (const k of ["penW", "speed", "accel", "dwell", "lift"]) $(k).value = p[k]; }
+applyPreset();
+
+const Z_DRAW = 2.1, COMPRESS = 1.0;
+let parsed = null, base = null;      // base: shapes at scale 1 mm per unit, centred at 0,0 (y up)
+const view = { sx: 1, sy: 1, cx: 90, cy: 90, rot: 0, mx: 1, my: 1 };
+let mmPerUnit = 25.4 / 96, drag = null, vp = null;
+let strokes = [], srcName = "";
+
+const num = id => parseFloat($(id).value);
+function machine() {
+  const bedW = num("bedW"), bedH = num("bedH"), m = num("margin");
+  // this pen's effective offset: the machine pen offset minus its tip offset (tip = where it draws vs the reference pen)
+  const tip = { x: num("tipX") || 0, y: num("tipY") || 0 }, machOffX = num("offX"), machOffY = num("offY");
+  const offX = machOffX - tip.x, offY = machOffY - tip.y;
+  // pen reach in pen coordinates: nozzle 0..bed minus offset
+  const reach = { x0: -offX, y0: -offY, x1: bedW - offX, y1: bedH - offY };
+  const area = { x0: Math.max(0, reach.x0) + m, y0: Math.max(0, reach.y0) + m, x1: Math.min(bedW, reach.x1) - m, y1: Math.min(bedH, reach.y1) - m };
+  return { bedW, bedH, offX, offY, machOffX, machOffY, tip, reach, area, centre: { x: bedW / 2, y: bedH / 2 } };
+}
+function pen() {
+  const clear = num("clear");
+  return { penW: num("penW"), speed: num("speed"), accel: num("accel"), dwell: num("dwell"), lift: num("lift"),
+           zDraw: Z_DRAW, zUp: Z_DRAW + COMPRESS + clear };
+}
+
+// ---------- load ----------
+let raster = null;          // { lum, W, H, scaleBack } for a traced PNG/JPEG
+function loadFile(f) {
+  if (!f) return;
+  if (/^image\/(png|jpeg|webp|gif|bmp)$/.test(f.type)) loadImage(f);
+  else f.text().then(t => { raster = null; $("speckRow").hidden = true; setSmooth(0); loadText(t, f.name); });
+}
+async function loadImage(f) {
+  $("warns").textContent = "";
+  let bmp;
+  try { bmp = await createImageBitmap(f); } catch (e) { $("warns").textContent = "Couldn't read that image."; return; }
+  const MAX = 2000, k = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
+  const W = Math.max(1, Math.round(bmp.width * k)), H = Math.max(1, Math.round(bmp.height * k));
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.fillStyle = "#fff"; g.fillRect(0, 0, W, H); g.drawImage(bmp, 0, 0, W, H);    // transparent areas count as paper
+  const px = g.getImageData(0, 0, W, H).data, lum = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) lum[i] = (0.299 * px[4 * i] + 0.587 * px[4 * i + 1] + 0.114 * px[4 * i + 2]) / 255;
+  raster = { lum, W, H, scaleBack: 1 / k, name: f.name };
+  $("speckRow").hidden = false; setSmooth(40);
+  retrace(false);
+}
+// Smooth slider: traced images default 40%, SVGs default off
+function setSmooth(v) { $("smooth").value = v; $("smoothVal").textContent = v ? v + "%" : "off"; $("smoothRow").hidden = false; }
+// SVG smoothing: 0..100% -> 0..1 mm on paper at the size when it was set; cached on the base shapes
+let smoothCache = null;
+function shapesBase() {
+  const v = num("smooth");
+  if (raster || !v || !base) return base;
+  if (smoothCache && smoothCache.v === v && smoothCache.base === base) return smoothCache.shapes;
+  const k = Math.sqrt(Math.abs(view.sx * view.sy)) || 1, sigmaMm = v / 100, stepMm = Math.max(0.05, sigmaMm / 4);
+  const shapes = base.map(sh => ({ ...sh, rings: sh.rings.map(r => ({ closed: r.closed, pts: Smooth.poly(r.pts, r.closed || (sh.fillLum != null && r.pts.length > 2), sigmaMm / k, stepMm / k) })) }));
+  smoothCache = { v, base, shapes };
+  return shapes;
+}
+function retrace(keepView) {
+  if (!raster) return;
+  // Smooth 0..100% -> Gaussian sigma 0..3 px of the traced image
+  const loops = Trace.trace(raster.lum, raster.W, raster.H, num("thr") / 100, num("speck"), 0.75, num("smooth") / 100 * 3);
+  if (!loops.length) { $("warns").textContent = "Nothing darker than the ink threshold. Raise it."; return; }
+  loadText(Trace.toSvg(loops, raster.W, raster.H, raster.scaleBack), raster.name, keepView);
+}
+function loadText(text, name, keepView = false) {
+  try {
+    parsed = SvgImport.load(text);
+  } catch (e) { $("warns").textContent = e.message; return; }
+  $("inkBox").hidden = false;
+  $("fileName").textContent = name; srcName = name;
+  $("warns").innerHTML = parsed.warnings.map(w => "⚠ " + w).join("<br>");
+  // base geometry at 1 mm per user unit, centred on 0,0, flattened finely enough for any later scale-up
+  const unit = { estScale: () => 1, scale: () => 1, cx: 0, cy: 0 };
+  const probe = SvgImport.toMm(parsed, unit, 1);
+  const M = machine();
+  const fitK = fitScale(probe.sizeMm.w, probe.sizeMm.h, M);
+  // re-flatten so chord error is 0.05 mm at the fitted size (and stays small when resized moderately)
+  const tolUnits = 0.05 / fitK;
+  base = SvgImport.toMm(parsed, { estScale: () => 1, scale: () => 1, cx: 0, cy: 0 }, tolUnits).shapes;
+  mmPerUnit = parsed.mmPerUnit;
+  if (keepView) { update(true); return; }
+  view.rot = 0; view.mx = 1; view.my = 1; view.sx = view.sy = 1; $("rotDeg").value = 0;
+  const b0 = baseBox();
+  $("origSize").textContent = `Original ${(b0.w * mmPerUnit).toFixed(1)} × ${(b0.h * mmPerUnit).toFixed(1)} mm`;
+  doFit();
+}
+function baseBox() {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const c = Math.cos(view.rot * Math.PI / 180), s = Math.sin(view.rot * Math.PI / 180);
+  for (const sh of base) for (const r of sh.rings) for (const p of r.pts) {
+    const x = p.x * view.mx, y = p.y * view.my, X = x * c - y * s, Y = x * s + y * c;
+    x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y);
+  }
+  return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
+}
+function fitScale(w, h, M) {
+  const c = M.centre, a = M.area;
+  const maxW = 2 * Math.min(c.x - a.x0, a.x1 - c.x), maxH = 2 * Math.min(c.y - a.y0, a.y1 - c.y);
+  return Math.min(maxW / w, maxH / h);
+}
+function doFit() {
+  if (!base) return;
+  const M = machine(), b = baseBox(), r = view.sy / view.sx;
+  view.sx = Math.floor(fitScale(b.w, b.h * r, M) * 1000) / 1000; view.sy = view.sx * r;
+  view.cx = M.centre.x; view.cy = M.centre.y;
+  update(true);
+}
+// placed shapes: mirror, rotate, scale about the drawing's own centre, then move to cx,cy
+// colours -> ink / paper, then (Centre mode) thin filled shapes -> centre lines. Cached on the drawing's own units.
+let thinCache = null;
+function prepared() {
+  const sb = shapesBase(), thr = num("thr") / 100;
+  const cls = sb.map(sh => ({ ...sh,
+    filled: sh.fillLum != null && sh.fillLum < thr, paper: sh.fillLum != null && sh.fillLum >= thr,
+    stroked: sh.strokeLum != null && sh.strokeLum < thr }));
+  const limitMm = Math.max(0, Math.min(10, num("thinNum") || 0));
+  if (lineMode() !== "centre" || !(limitMm > 0)) { $("thinNote").textContent = ""; return cls; }
+  if (thinCache && thinCache.sb === sb && thinCache.thr === thr && thinCache.limit === limitMm) return thinCache.out;
+  const k = Math.sqrt(Math.abs(view.sx * view.sy)) || 1;
+  const resMm = Math.min(0.15, Math.max(0.02, limitMm / 8));
+  const out = []; let nLines = 0;
+  for (const sh of cls) {
+    if (!sh.filled) { out.push(sh); continue; }
+    const r = Thin.toLines(sh.rings.filter(r => r.pts.length > 2).map(r => r.pts), limitMm / k, resMm / k);
+    if (r.keep.length) out.push({ ...sh, rings: r.keep.map(pts => ({ pts, closed: true })) });
+    if (r.lines.length) { nLines += r.lines.length; out.push({ rings: r.lines, filled: false, paper: false, stroked: true, fillLum: null, strokeLum: 0, sw: 0, tag: "thin" }); }
+  }
+  $("thinNote").textContent = nLines ? `${nLines} shape${nLines > 1 ? "s" : ""} drawn as single lines.` : "No filled shapes are that thin.";
+  thinCache = { sb, thr, limit: limitMm, out };
+  return out;
+}
+function placed() {
+  const b = baseBox(), c = Math.cos(view.rot * Math.PI / 180), s = Math.sin(view.rot * Math.PI / 180);
+  const mx = (b.x0 + b.x1) / 2, my = (b.y0 + b.y1) / 2;
+  return prepared().map(sh => ({ ...sh,
+    rings: sh.rings.map(r => ({ closed: r.closed, pts: r.pts.map(p => {
+    const x = p.x * view.mx, y = p.y * view.my, X = x * c - y * s - mx, Y = x * s + y * c - my;
+    return { x: view.cx + X * view.sx, y: view.cy + Y * view.sy };
+  }) })) }));
+}
+
+// ---------- compute + draw ----------
+let pending = null;
+function update(syncFields) {
+  if (syncFields && base) {
+    const b = baseBox(), pct = $("unit").value === "pct";
+    $("wLab").textContent = pct ? "Width (%)" : "Width (mm)"; $("hLab").textContent = pct ? "Height (%)" : "Height (mm)";
+    $("w").value = pct ? +(view.sx / mmPerUnit * 100).toFixed(1) : +(b.w * view.sx).toFixed(1);
+    $("h").value = pct ? +(view.sy / mmPerUnit * 100).toFixed(1) : +(b.h * view.sy).toFixed(1);
+    $("cx").value = +view.cx.toFixed(1); $("cy").value = +view.cy.toFixed(1);
+  }
+  // with no fill pattern, hide the fill settings; keep density/angle/inset when thick lines are Filled (they use them)
+  const pat = $("pattern").value, linesFilled = lineMode() === "filled";
+  $("thinRow").hidden = lineMode() !== "centre"; if (lineMode() !== "centre") $("thinNote").textContent = "";
+  document.querySelectorAll(".fillOpt").forEach(e => e.style.display = pat !== "none" || (linesFilled && e.classList.contains("lineFillOpt")) ? "" : "none");
+  document.querySelectorAll(".crossOnly").forEach(e => { if (pat !== "cross") e.style.display = "none"; });
+  const P = pen();
+  $("spacingTip").textContent = `Line spacing ${(num("density") * P.penW).toFixed(2)} mm. 1.0 = lines touch (solid), 2.0 = one-width gap.`;
+  $("expNote").textContent = "";
+  clearTimeout(pending);
+  pending = setTimeout(compute, 60);
+}
+function compute() {
+  const M = machine();
+  if (!base) { strokes = []; stats(M); draw(M); return; }
+  const P = pen();
+  const s = { pattern: $("pattern").value, penW: P.penW, density: num("density"), angle: num("angle"),
+              crossDelta: num("crossDelta"), passes: +$("passes").value, insetW: num("insetW"),
+              outline: $("outline").checked, connect: $("connect").checked, oneWay: $("dir").value === "one",
+              fillAll: $("fillWhich").value === "all" };
+  const start = { x: M.centre.x - M.offX, y: M.centre.y - M.offY };
+  strokes = Fill.build(withLines(placed(), P), s, start);
+  stats(M); draw(M);
+}
+// Lines: replace thick strokes with their true outline (Outline / Filled), thin ones stay centre lines
+function lineMode() { return document.querySelector("#lineMode [aria-pressed=true]").dataset.v; }
+function withLines(shapes, P) {
+  const mode = lineMode(), k = Math.sqrt(Math.abs(view.sx * view.sy));
+  let thick = 0, thin = 0;
+  const out = [];
+  for (const sh of shapes) {
+    const w = (sh.sw || 0) * k;
+    // a light (paper-coloured) stroke wide enough to see erases ink under it, in every mode
+    if (!sh.stroked && sh.strokeLum != null && w >= 2 * P.penW) {
+      const o = Stroke.outline(sh.rings, w, sh.cap, sh.join, sh.miter, 0.05);
+      out.push(sh, { rings: [], pieces: o.pieces, loops: o.loops, paper: true, stroked: false, filled: false });
+      continue;
+    }
+    if (!sh.stroked || mode === "centre") { out.push(sh); if (sh.stroked) (w >= 2 * P.penW ? thick++ : thin++); continue; }
+    if (w < 2 * P.penW) { out.push(sh); thin++; continue; }
+    thick++;
+    const o = Stroke.outline(sh.rings, w, sh.cap, sh.join, sh.miter, 0.05);
+    out.push({ ...sh, strokeReplaced: true });
+    out.push({ rings: [], pieces: o.pieces, loops: o.loops, fillStroke: mode === "filled", stroked: false, filled: false });
+  }
+  const tot = thick + thin;
+  $("lineNote").textContent = !tot ? "No lines in this drawing." :
+    mode === "centre" ? `${tot} line${tot > 1 ? "s" : ""}.` :
+    thin ? `${thin} of ${tot} lines are thinner than 2 pen widths and stay as centre lines.` : "";
+  return out;
+}
+function stats(M) {
+  if (!strokes.length) { for (const k of ["sSize", "sDraw", "sLifts", "sTime"]) $(k).textContent = "–"; $("sStatus").textContent = base ? "" : "No drawing loaded"; $("sStatus").className = "status"; window.__exportBlocked = true; exportUI(); return; }
+  const P = pen(), S = Fill.stats(strokes, P, { x: M.centre.x - M.offX, y: M.centre.y - M.offY });
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of strokes) for (const p of s.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+  $("sSize").textContent = `${(x1 - x0).toFixed(1)} × ${(y1 - y0).toFixed(1)} mm`;
+  $("sDraw").textContent = S.draw > 1000 ? `${(S.draw / 1000).toFixed(1)} m` : `${S.draw.toFixed(0)} mm`;
+  $("sLifts").textContent = S.lifts;
+  const m = Math.round(S.seconds / 60);
+  $("sTime").textContent = S.seconds < 90 ? `${Math.round(S.seconds)} s` : `${m} min`;
+  const a = M.area, out = x0 < a.x0 - 1e-6 || y0 < a.y0 - 1e-6 || x1 > a.x1 + 1e-6 || y1 > a.y1 + 1e-6;
+  $("sStatus").textContent = out ? "Outside the plotting area: export blocked" : "Inside the plotting area";
+  $("sStatus").className = "status " + (out ? "bad" : "ok");
+  window.__exportBlocked = out;
+  exportUI();
+}
+function draw(M) {
+  const cv = $("cv"), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const pad = 24, k = Math.min((W - 2 * pad) / M.bedW, (H - 2 * pad) / M.bedH);
+  const ox = (W - M.bedW * k) / 2, oy = (H + M.bedH * k) / 2;
+  const T = p => [ox + p.x * k, oy - p.y * k];
+  vp = { ox, oy, k };
+  const rect = (x0, y0, x1, y1) => { const [a, b] = T({ x: x0, y: y1 }), [c, d] = T({ x: x1, y: y0 }); return [a, b, c - a, d - b]; };
+  // bed (pen coordinates: bed edges are 0..bedW, 0..bedH)
+  g.fillStyle = "#fff"; g.fillRect(...rect(0, 0, M.bedW, M.bedH));
+  // shade what the pen can't reach
+  g.fillStyle = "rgba(0,0,0,.07)";
+  const r = M.reach;
+  if (r.x1 < M.bedW) g.fillRect(...rect(r.x1, 0, M.bedW, M.bedH));
+  if (r.y1 < M.bedH) g.fillRect(...rect(0, r.y1, Math.min(r.x1, M.bedW), M.bedH));
+  g.strokeStyle = "#c9c6bf"; g.lineWidth = 1; g.strokeRect(...rect(0, 0, M.bedW, M.bedH));
+  // 10 mm grid
+  g.strokeStyle = "rgba(0,0,0,.05)"; g.beginPath();
+  for (let x = 10; x < M.bedW; x += 10) { const [a, b] = T({ x, y: 0 }), [, d] = T({ x, y: M.bedH }); g.moveTo(a, b); g.lineTo(a, d); }
+  for (let y = 10; y < M.bedH; y += 10) { const [a, b] = T({ x: 0, y }), [c] = T({ x: M.bedW, y }); g.moveTo(a, b); g.lineTo(c, b); }
+  g.stroke();
+  // plotting area + centre mark
+  g.strokeStyle = "#15803d"; g.setLineDash([5, 4]); g.strokeRect(...rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1)); g.setLineDash([]);
+  const [cx, cy] = T(M.centre); g.strokeStyle = "#9a978f"; g.beginPath(); g.moveTo(cx - 6, cy); g.lineTo(cx + 6, cy); g.moveTo(cx, cy - 6); g.lineTo(cx, cy + 6); g.stroke();
+  g.fillStyle = "#9a978f"; g.font = "11px sans-serif"; g.fillText("front of printer", ox + 4, oy + 14); g.fillText("back", ox + 4, oy - M.bedH * k - 6);
+  if (drag && base) {            // live drag: draw the shapes' outlines only, fills recompute on release
+    g.strokeStyle = "#1d1d1f"; g.lineWidth = 1; g.beginPath();
+    for (const sh of placed()) for (const r of sh.rings) { g.moveTo(...T(r.pts[0])); for (const p of r.pts.slice(1)) g.lineTo(...T(p)); if (r.closed) g.closePath(); }
+    g.stroke(); drawBox(g, T); return;
+  }
+  // travel
+  if ($("showTravel").checked && strokes.length) {
+    g.strokeStyle = "rgba(240,120,120,.6)"; g.lineWidth = 0.8; g.beginPath();
+    let p = { x: M.centre.x - M.offX, y: M.centre.y - M.offY };
+    for (const s of strokes) { g.moveTo(...T(p)); g.lineTo(...T(s.pts[0])); p = s.pts.at(-1); }
+    g.stroke();
+  }
+  // pen-down lines, drawn at true pen width when zoomed in enough
+  g.strokeStyle = "#1d1d1f"; g.lineWidth = Math.max(0.6, pen().penW * k); g.lineJoin = "round"; g.lineCap = "round";
+  g.beginPath();
+  for (const s of strokes) { g.moveTo(...T(s.pts[0])); for (let i = 1; i < s.pts.length; i++) g.lineTo(...T(s.pts[i])); }
+  g.stroke();
+  if (base) drawBox(g, T);
+}
+// selection box in pen coordinates, with 8 handles
+function box() {
+  const b = baseBox(), w = b.w * view.sx, h = b.h * view.sy;
+  return { x0: view.cx - w / 2, x1: view.cx + w / 2, y0: view.cy - h / 2, y1: view.cy + h / 2, w, h };
+}
+const HANDLES = { nw: [0, 1], n: [.5, 1], ne: [1, 1], e: [1, .5], se: [1, 0], s: [.5, 0], sw: [0, 0], w: [0, .5] };
+function handlePos(B, id) { const [u, v] = HANDLES[id]; return { x: B.x0 + u * B.w, y: B.y0 + v * B.h }; }
+function drawBox(g, T) {
+  const B = box(), [a, b] = T({ x: B.x0, y: B.y1 }), [c, d] = T({ x: B.x1, y: B.y0 });
+  g.strokeStyle = "#2c4bd6"; g.lineWidth = 1; g.setLineDash([4, 3]); g.strokeRect(a, b, c - a, d - b); g.setLineDash([]);
+  g.fillStyle = "#fff";
+  for (const id in HANDLES) { const [x, y] = T(handlePos(B, id)); g.fillRect(x - 5, y - 5, 10, 10); g.strokeRect(x - 5, y - 5, 10, 10); }
+}
+
+// ---------- export ----------
+function exportUI() {
+  const pause = $("insMode").value === "pause";
+  $("waitRow").hidden = pause; $("pauseTRow").hidden = !pause; $("pauseTip").hidden = !pause;
+  const M = machine();
+  $("expWarn").textContent = M.bedW !== 180 || M.bedH !== 180
+    ? "The built-in template is A1 mini start and end code (180 × 180 bed). Another printer needs its own template: check the file before sending." : "";
+  $("exportBtn").disabled = !strokes.length || !!window.__exportBlocked;
+  if (!base) $("expNote").textContent = "Load a drawing to export.";
+  else if (window.__exportBlocked && strokes.length) $("expNote").textContent = "Move or shrink the drawing into the plotting area to export.";
+}
+function baseName() {
+  const n = (srcName || "drawing").replace(/\.[^.]+$/, "").replace(/[^\p{L}\p{N} ._-]/gu, "").trim();
+  return n || "drawing";
+}
+// thumbnail like the Python builds: dark plate, white lines, bed in pen coordinates
+function thumbPng(list, px) {
+  const M = machine(), c = document.createElement("canvas"); c.width = c.height = px;
+  const g = c.getContext("2d"), sc = px / Math.max(M.bedW, M.bedH);
+  g.fillStyle = "rgb(40,40,40)"; g.fillRect(0, 0, px, px);
+  g.strokeStyle = "#fff"; g.lineWidth = px >= 256 ? 1.5 : 1; g.lineJoin = g.lineCap = "round"; g.beginPath();
+  for (const s of list) { g.moveTo(s.pts[0].x * sc, px - s.pts[0].y * sc); for (const p of s.pts.slice(1)) g.lineTo(p.x * sc, px - p.y * sc); }
+  g.stroke();
+  return new Promise(res => c.toBlob(b => b.arrayBuffer().then(a => res(new Uint8Array(a))), "image/png"));
+}
+function download(blob, fname) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = fname;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 10000);
+}
+function exportOptions() {
+  const M = machine(), name = baseName();
+  return { title: "A1 Plotter export",
+    machine: { centre: M.centre, offX: M.machOffX, offY: M.machOffY, area: M.area },
+    print: { mode: $("insMode").value, wait: num("waitS") || 10, pauseTemp: num("pauseT") || 0, cue: $("cue").value, placement: $("placement").checked },
+    plates: [{ name, strokes, pen: pen(), tip: M.tip }] };
+}
+$("exportBtn").onclick = async () => {
+  clearTimeout(pending); compute();
+  if (!strokes.length || window.__exportBlocked) return;
+  const btn = $("exportBtn"); btn.disabled = true; btn.textContent = "Building…";
+  $("expWarn").textContent = "";
+  try {
+    const opts = exportOptions(), fname = opts.plates[0].name + ".gcode.3mf";
+    const { blob, plates } = await Export.build(opts, thumbPng);
+    download(blob, fname);
+    const s = plates[0].stats;
+    btn.textContent = "Export .gcode.3mf"; exportUI();
+    $("expNote").textContent = `Saved ${fname} (${(blob.size / 1024).toFixed(0)} KB): ${s.lifts} pen lifts, about ${Math.max(1, Math.round(s.tTotal / 60))} min including homing.`;
+  } catch (e) {
+    btn.textContent = "Export .gcode.3mf"; exportUI();
+    $("expWarn").textContent = "Export failed: " + e.message;
+  }
+};
+
+// ---------- events ----------
+const drop = $("drop");
+drop.onclick = () => $("fileIn").click();
+$("fileIn").onchange = e => loadFile(e.target.files[0]);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); e.stopPropagation(); drop.classList.remove("over"); loadFile(e.dataTransfer.files[0]); };
+document.body.ondragover = e => e.preventDefault();
+document.body.ondrop = e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); };
+let retraceT = null;
+$("thr").addEventListener("input", () => {
+  $("thrVal").textContent = $("thr").value + "%";
+  if (raster) { clearTimeout(retraceT); retraceT = setTimeout(() => retrace(true), 150); } else update(false);
+});
+let thinT = null;
+function setThin(v, from) {
+  v = Math.max(0, Math.min(10, +v || 0));
+  if (from !== "slider") $("thin").value = v;
+  if (from !== "box" || +$("thinNum").value !== v) $("thinNum").value = +v.toFixed(2);
+  $("thinVal").textContent = v ? "up to " + (+v.toFixed(2)) + " mm" : "off";
+  clearTimeout(thinT); thinT = setTimeout(() => update(false), 200);
+}
+$("thin").addEventListener("input", () => setThin($("thin").value, "slider"));
+$("thinNum").addEventListener("change", () => setThin($("thinNum").value, "box"));
+$("smooth").addEventListener("input", () => {
+  $("smoothVal").textContent = +$("smooth").value ? $("smooth").value + "%" : "off";
+  clearTimeout(retraceT);
+  retraceT = setTimeout(() => raster ? retrace(true) : update(false), 150);
+});
+$("speck").addEventListener("input", () => {
+  $("speckVal").textContent = $("speck").value + " px";
+  clearTimeout(retraceT); retraceT = setTimeout(() => retrace(true), 150);
+});
+
+function setSize(axis, val) {
+  if (!base || !(val > 0)) return update(true);
+  const b = baseBox(), pct = $("unit").value === "pct";
+  const k = pct ? val / 100 * mmPerUnit : val / (axis === "x" ? b.w : b.h);
+  const f = k / (axis === "x" ? view.sx : view.sy);
+  if ($("uniform").checked) { view.sx *= f; view.sy *= f; } else if (axis === "x") view.sx = k; else view.sy = k;
+  update(true);
+}
+$("w").onchange = () => setSize("x", num("w"));
+$("h").onchange = () => setSize("y", num("h"));
+$("unit").onchange = () => update(true);
+// ---------- drag to move / resize on the preview ----------
+const cv = $("cv");
+cv.style.touchAction = "none";
+const toBed = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left - vp.ox) / vp.k, y: (vp.oy - (e.clientY - r.top)) / vp.k }; };
+function hit(e) {
+  if (!base || !vp) return null;
+  const B = box(), p = toBed(e), tol = 8 / vp.k;
+  for (const id in HANDLES) { const h = handlePos(B, id); if (Math.abs(p.x - h.x) <= tol && Math.abs(p.y - h.y) <= tol) return id; }
+  if (p.x >= B.x0 && p.x <= B.x1 && p.y >= B.y0 && p.y <= B.y1) return "move";
+  return null;
+}
+const CURSOR = { move: "move", nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
+cv.addEventListener("pointerdown", e => {
+  const h = hit(e); if (!h) return;
+  cv.setPointerCapture(e.pointerId);
+  drag = { h, p0: toBed(e), v0: { ...view }, B0: box() };
+});
+cv.addEventListener("pointermove", e => {
+  if (!drag) { const h = hit(e); cv.style.cursor = h ? CURSOR[h] : "default"; return; }
+  const p = toBed(e), { h, p0, v0, B0 } = drag;
+  if (h === "move") { view.cx = v0.cx + p.x - p0.x; view.cy = v0.cy + p.y - p0.y; }
+  else {
+    const [u, v] = HANDLES[h];
+    const fx = u === 0 ? B0.x1 : B0.x0, fy = v === 0 ? B0.y1 : B0.y0;     // fixed side
+    let fw = u === .5 ? null : Math.max(0.5, Math.abs(p.x - fx)) / B0.w;
+    let fh = v === .5 ? null : Math.max(0.5, Math.abs(p.y - fy)) / B0.h;
+    const uni = $("uniform").checked !== e.shiftKey;
+    if (uni) {
+      let f;
+      if (fw === null) f = fh; else if (fh === null) f = fw;
+      else {   // corner: project the pointer onto the box diagonal from the fixed corner
+        const dx = (u === 0 ? -1 : 1) * B0.w, dy = (v === 0 ? -1 : 1) * B0.h;
+        f = Math.max(0.5 / Math.max(B0.w, B0.h), ((p.x - fx) * dx + (p.y - fy) * dy) / (dx * dx + dy * dy));
+      }
+      fw = fh = f;
+    }
+    fw = fw ?? 1; fh = fh ?? 1;
+    view.sx = v0.sx * fw; view.sy = v0.sy * fh;
+    const W = B0.w * fw, H = B0.h * fh;
+    view.cx = u === .5 ? v0.cx : (u === 0 ? fx - W / 2 : fx + W / 2);
+    view.cy = v === .5 ? v0.cy : (v === 0 ? fy - H / 2 : fy + H / 2);
+  }
+  syncFields(); draw(machine());
+});
+const endDrag = () => { if (!drag) return; drag = null; update(true); };
+cv.addEventListener("pointerup", endDrag);
+cv.addEventListener("pointercancel", endDrag);
+function syncFields() {
+  const b = baseBox(), pct = $("unit").value === "pct";
+  $("w").value = pct ? +(view.sx / mmPerUnit * 100).toFixed(1) : +(b.w * view.sx).toFixed(1);
+  $("h").value = pct ? +(view.sy / mmPerUnit * 100).toFixed(1) : +(b.h * view.sy).toFixed(1);
+  $("cx").value = +view.cx.toFixed(1); $("cy").value = +view.cy.toFixed(1);
+}
+$("cx").onchange = () => { view.cx = num("cx"); update(false); };
+$("cy").onchange = () => { view.cy = num("cy"); update(false); };
+$("rotDeg").onchange = () => { view.rot = num("rotDeg") || 0; update(true); };
+$("rotL").onclick = () => { view.rot = ((view.rot + 90) % 360 + 360) % 360; $("rotDeg").value = view.rot; update(true); };
+$("rotR").onclick = () => { view.rot = ((view.rot - 90) % 360 + 360) % 360; $("rotDeg").value = view.rot; update(true); };
+$("mirX").onclick = () => { view.mx *= -1; update(true); };
+$("mirY").onclick = () => { view.my *= -1; update(true); };
+$("fit").onclick = doFit;
+$("revert").onclick = () => {
+  if (!base) return;
+  const M = machine();
+  view.rot = 0; view.mx = 1; view.my = 1; view.sx = view.sy = mmPerUnit; $("rotDeg").value = 0;
+  view.cx = M.centre.x; view.cy = M.centre.y;
+  update(true);
+};
+$("centre").onclick = () => { const M = machine(); view.cx = M.centre.x; view.cy = M.centre.y; update(true); };
+$("preset").onchange = () => { applyPreset(); update(false); };
+for (const b of document.querySelectorAll("#lineMode button")) b.onclick = () => {
+  for (const o of document.querySelectorAll("#lineMode button")) o.setAttribute("aria-pressed", o === b ? "true" : "false");
+  update(false);
+};
+for (const id of ["pattern", "fillWhich", "density", "angle", "crossDelta", "passes", "insetW", "dir", "outline", "connect",
+                  "penW", "speed", "accel", "dwell", "lift", "tipX", "tipY", "bedW", "bedH", "offX", "offY", "margin", "clear", "showTravel"])
+  $(id).addEventListener("input", () => update(false));
+for (const id of ["insMode", "waitS", "pauseT", "cue", "placement"]) $(id).addEventListener("input", () => { $("expNote").textContent = ""; exportUI(); });
+// "Revert to defaults": each section's inputs go back to the values they had when the page opened
+const DEFAULTS = {};
+for (const sec of ["fillSec", "penSec", "machSec", "expSec"])
+  DEFAULTS[sec] = [...document.querySelectorAll(`#${sec} input, #${sec} select`)].map(e => [e, e.type === "checkbox" ? e.checked : e.value]);
+for (const b of document.querySelectorAll("[data-revert]")) b.onclick = () => {
+  for (const [e, v] of DEFAULTS[b.dataset.revert]) { if (e.type === "checkbox") e.checked = v; else e.value = v; }
+  update(false);
+};
+const stageRO = new ResizeObserver(() => draw(machine()));
+stageRO.observe(document.querySelector(".stage"));
+update(false);
+</script>
+</body>
+</html>
