@@ -52,6 +52,7 @@
   .revert:hover { background:#fbdede; border-color:#efb3b3; }
   #exportBtn { width:100%; margin-top:10px; padding:9px 10px; font-weight:600; }
   #expNote { margin-top:6px; }
+  .paste { width:100%; margin-bottom:2px; }
 </style>
 </head>
 <body>
@@ -60,6 +61,8 @@
   <h1>A1 Plotter</h1>
   <div class="drop" id="drop">Drop an SVG, PNG or JPEG here, or click to choose</div>
   <input type="file" id="fileIn" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp" hidden>
+  <button id="pasteBtn" class="paste">Paste image or SVG code</button>
+  <div class="tip">Or press Ctrl+V / ⌘V anywhere. Works with screenshots, Copy Image from a browser, and SVG code. Copied files from Finder or Explorer don't paste: drop them instead.</div>
   <div class="file" id="fileName"></div>
   <div class="warns" id="warns"></div>
   <div class="ink" id="inkBox" hidden>
@@ -1904,6 +1907,48 @@ $("fileIn").onchange = e => loadFile(e.target.files[0]);
 drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = e => { e.preventDefault(); e.stopPropagation(); drop.classList.remove("over"); loadFile(e.dataTransfer.files[0]); };
+// ---------- paste: image data is traced like a dropped PNG; SVG code goes to the SVG importer ----------
+function pastedName() {
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  return `Pasted ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}${p(d.getMinutes())}`;
+}
+const isSvgCode = t => /<svg[\s>]/i.test(t || "");
+function pasteImage(blob) {
+  const type = /^image\/(png|jpeg|webp|gif|bmp)$/.test(blob.type) ? blob.type : "image/png";
+  loadFile(new File([blob], pastedName() + "." + type.split("/")[1], { type }));
+}
+function pasteSvg(text) { raster = null; $("speckRow").hidden = true; setSmooth(0); loadText(text, pastedName() + ".svg"); }
+const NO_CLIP = "Nothing to paste: copy an image or SVG code first.";
+document.addEventListener("paste", e => {
+  const t = e.target;
+  if (t && (t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && t.type !== "checkbox" && t.type !== "range"))) return;   // normal paste into fields
+  const cd = e.clipboardData; if (!cd) return;
+  const img = [...cd.items].find(i => i.kind === "file" && i.type.startsWith("image/") && i.type !== "image/svg+xml");
+  const svgFile = [...cd.items].find(i => i.kind === "file" && i.type === "image/svg+xml");
+  const text = cd.getData("text/plain");
+  if (svgFile) { e.preventDefault(); svgFile.getAsFile().text().then(pasteSvg); }
+  else if (isSvgCode(text)) { e.preventDefault(); pasteSvg(text); }
+  else if (img) { e.preventDefault(); pasteImage(img.getAsFile()); }
+  else { e.preventDefault(); $("warns").textContent = NO_CLIP; }
+});
+$("pasteBtn").onclick = async () => {
+  $("warns").textContent = "";
+  try {
+    if (navigator.clipboard && navigator.clipboard.read) {
+      for (const item of await navigator.clipboard.read()) {
+        if (item.types.includes("image/svg+xml")) return pasteSvg(await (await item.getType("image/svg+xml")).text());
+        if (item.types.includes("text/plain")) { const t = await (await item.getType("text/plain")).text(); if (isSvgCode(t)) return pasteSvg(t); }
+        const it = item.types.find(x => x.startsWith("image/"));
+        if (it) return pasteImage(await item.getType(it));
+      }
+    } else if (navigator.clipboard && navigator.clipboard.readText) {
+      const t = await navigator.clipboard.readText(); if (isSvgCode(t)) return pasteSvg(t);
+    }
+    $("warns").textContent = NO_CLIP;
+  } catch (err) {
+    $("warns").textContent = "The browser didn't allow reading the clipboard. Press Ctrl+V / ⌘V instead, or allow clipboard access for this site.";
+  }
+};
 document.body.ondragover = e => e.preventDefault();
 document.body.ondrop = e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); };
 let retraceT = null;
