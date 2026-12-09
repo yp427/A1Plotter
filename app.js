@@ -1081,7 +1081,11 @@ function mkRow(o) {
   row.draggable = true;
   if (isG) row.dataset.grp = o.grp; else row.dataset.id = it.id;
   const sw = document.createElement("button"); sw.className = "swb"; sw.title = "Preview colour";
-  if (isG) { sw.style.visibility = "hidden"; } else { sw.style.background = shownColour(itemColour(it)); sw.onclick = e => { e.stopPropagation(); openPicker(it, sw); }; }
+  // mask cue: dashed accent ring; hollow when the mask isn't drawn (a cutter only)
+  const ms = isG ? groupMasks.get(o.grp) : it.set, isMask = !!(ms && ms.maskOn);
+  if (isG) { if (isMask) { sw.style.visibility = ""; sw.style.cursor = "default"; sw.style.background = ms.maskDraw ? "var(--line2)" : "transparent"; } else sw.style.visibility = "hidden"; }
+  else { sw.style.background = isMask && !it.set.maskDraw ? "transparent" : shownColour(itemColour(it)); sw.onclick = e => { e.stopPropagation(); openPicker(it, sw); }; }
+  if (isMask) { sw.classList.add("mask"); sw.title = (ms.maskDraw ? "Mask, also drawn" : "Mask only: cuts, not plotted") + (isG ? "" : " · click for preview colour"); }
   const ic = document.createElement("span"); ic.className = "ic" + (isG ? " twisty" : ""); ic.textContent = isG ? (collapsed.has(o.grp) ? "▸" : "▾") : ICON[it.type] || "•";
   if (isG) { ic.title = collapsed.has(o.grp) ? "Expand" : "Collapse"; ic.onclick = e => { e.stopPropagation(); collapsed.has(o.grp) ? collapsed.delete(o.grp) : collapsed.add(o.grp); renderList(); }; }
   if (!isG && effMode(it) === "image:stipple") ic.textContent = "⁘";
@@ -1336,7 +1340,7 @@ for (const e of KEYED) {
     if (e.closest("#maskPop") && maskTarget) {
       const v = readEl(e); if (e.type === "number" && !isFinite(v)) return;
       maskSet()[e.dataset.k] = v;
-      if (e.dataset.k === "maskOn") renderList();
+      if (e.dataset.k === "maskOn" || e.dataset.k === "maskDraw") renderList();
       maskPopUI(); update(false); return;
     }
     const it = single(); if (!it) return;
