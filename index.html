@@ -1,125 +1,340 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>A1 Plotter</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&family=Silkscreen&display=swap" rel="stylesheet">
+<script>try { const t = localStorage.getItem("a1plotter-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
 <style>
-  :root { --bg:#f6f5f2; --panel:#fff; --ink:#1d1d1f; --mute:#6b6b70; --line:#e3e1dc; --accent:#2c4bd6; --warn:#c2410c; --ok:#15803d; }
+  :root, [data-theme=dark] {
+    --bg:#08070f; --panel:#110f1c; --panel2:#17142a; --line:#262238; --line2:#3a3456; --text:#f1eefc; --mute:#9c96b3;
+    --accent:#4de8ff; --on:#03161b; --accent2:#ffb020; --soft:rgba(77,232,255,.11); --glow:rgba(77,232,255,.32);
+    --warn:#ff6b81; --warnSoft:rgba(255,107,129,.12); --bed:#0c0b18; --grid:rgba(255,255,255,.045); --gridMajor:rgba(255,255,255,.10);
+    --star:#2e2a4a; --star2:#4a4470; --ink:#f1eefc; --unr1:rgba(255,80,110,.07); --unr2:rgba(255,80,110,.20); --shadow:0 12px 36px rgba(0,0,0,.5);
+    color-scheme: dark;
+  }
+  [data-theme=light] {
+    --bg:#f2f1f7; --panel:#ffffff; --panel2:#f7f6fb; --line:#dedbe8; --line2:#c9c4da; --text:#15121f; --mute:#5f5a70;
+    --accent:#0784a3; --on:#ffffff; --accent2:#b45309; --soft:rgba(7,132,163,.10); --glow:rgba(7,132,163,0);
+    --warn:#c0263d; --warnSoft:rgba(192,38,61,.08); --bed:#ffffff; --grid:rgba(0,0,0,.045); --gridMajor:rgba(0,0,0,.11);
+    --star:#dcd8ea; --star2:#c9c3dd; --ink:#15121f; --unr1:rgba(192,38,61,.05); --unr2:rgba(192,38,61,.16); --shadow:0 12px 36px rgba(30,20,60,.16);
+    color-scheme: light;
+  }
   * { box-sizing: border-box; }
-  body { margin:0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
-  .app { display:grid; grid-template-columns: 340px 1fr; height:100vh; }
-  aside { background:var(--panel); border-right:1px solid var(--line); overflow-y:auto; padding:14px 16px 40px; }
-  main { display:flex; flex-direction:column; min-width:0; }
-  h1 { font-size:16px; margin:0 0 10px; letter-spacing:.2px; }
-  details { border-top:1px solid var(--line); padding:8px 0; }
-  details[open] { padding-bottom:12px; }
-  summary { cursor:pointer; font-weight:600; padding:4px 0; list-style:none; display:flex; justify-content:space-between; }
-  summary::after { content:"+"; color:var(--mute); } details[open] summary::after { content:"–"; }
+  body { margin:0; font: 14px/1.4 "Nunito", system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--text); background:var(--bg); }
+  .mono { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; }
+  .app { display:grid; grid-template-columns: 56px 1fr 360px; grid-template-rows: 56px 1fr; height:100vh; height:100dvh; }
+
+  /* ---------- top bar ---------- */
+  header.top { grid-column: 1 / -1; display:flex; align-items:center; gap:12px; padding:0 14px; background:var(--panel); border-bottom:1px solid var(--line); min-width:0; }
+  .logo { display:flex; align-items:center; gap:10px; flex-shrink:0; }
+  .logo svg { width:26px; height:26px; color:var(--accent); filter: drop-shadow(0 0 6px var(--glow)); }
+  .logo b { font: 16px/1 "Silkscreen", "JetBrains Mono", monospace; letter-spacing:.02em; font-weight:400; display:block; }
+  .logo small { font: 9px/1.2 "JetBrains Mono", monospace; color:var(--mute); letter-spacing:.12em; display:block; margin-top:3px; }
+  .vsep { width:1px; height:28px; background:var(--line); flex-shrink:0; }
+  #docName { font-weight:800; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:220px; }
+  .chip { height:36px; padding:0 12px; border:1px solid var(--line); background:var(--panel2); border-radius:10px; display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text); white-space:nowrap; }
+  .chip .dot { width:10px; height:10px; border-radius:50%; background:var(--ink); box-shadow:0 0 0 2px var(--line); }
+  .chip .sub { color:var(--mute); }
+  .spacer { flex:1; min-width:0; }
+  .stats { display:flex; gap:16px; font: 12px "JetBrains Mono", monospace; color:var(--mute); white-space:nowrap; }
+  .stats b { color:var(--text); font-weight:600; font-variant-numeric: tabular-nums; }
+  .status { display:flex; align-items:center; gap:7px; font: 11px "JetBrains Mono", monospace; letter-spacing:.08em; text-transform:uppercase; white-space:nowrap; color:var(--mute); }
+  .status::before { content:""; width:7px; height:7px; background:currentColor; }
+  .status.ok { color:var(--accent); } .status.ok::before { box-shadow:0 0 8px var(--accent); }
+  .status.bad { color:var(--warn); } .status.bad::before { box-shadow:0 0 8px var(--warn); }
+  .status:empty { display:none; }
+  .ibtn { width:36px; height:36px; flex-shrink:0; border:1px solid var(--line); background:var(--panel2); border-radius:10px; display:inline-flex; align-items:center; justify-content:center; color:var(--text); padding:0; }
+  .ibtn svg { width:18px; height:18px; }
+  #exportBtn { height:38px; padding:0 16px; background:var(--accent); color:var(--on); border:none; border-radius:10px; font-weight:800; display:flex; align-items:center; gap:8px; box-shadow:0 0 18px var(--glow); white-space:nowrap; flex-shrink:0; }
+  #exportBtn:disabled { background:var(--line); color:var(--mute); box-shadow:none; opacity:1; }
+  #exportBtn svg { width:14px; height:14px; }
+  #sideBtn { display:none; }
+  #expMsg { position:fixed; right:376px; top:64px; z-index:30; max-width:420px; display:flex; flex-direction:column; gap:6px; pointer-events:none; }
+  #expMsg > div { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:8px 12px; font-size:13px; box-shadow:var(--shadow); pointer-events:auto; }
+  #expMsg > div:empty { display:none; }
+  #expWarn { color:var(--warn); border-color:var(--warn) !important; }
+
+  /* ---------- buttons, fields ---------- */
+  button { font:inherit; color:inherit; cursor:pointer; padding:7px 10px; border:1px solid var(--line); border-radius:9px; background:var(--panel2); }
+  button:hover:not(:disabled) { border-color:var(--line2); }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  input[type=number], input[type=text], select, textarea { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:9px; font:inherit; color:var(--text); background:var(--panel2); }
+  input[type=number] { font: 13px "JetBrains Mono", monospace; }
+  input[type=checkbox], input[type=range] { accent-color: var(--accent); }
+  input[type=range] { width:100%; }
+  select option, select optgroup { background:var(--panel); color:var(--text); }
+  textarea { min-height:56px; resize:vertical; }
+  label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--mute); }
+  label { position:relative; }
+  label b { color:var(--text); font-family:"JetBrains Mono", monospace; font-weight:600; }
+  label > b { position:absolute; right:0; top:0; font-size:12px; }
+  label.check { flex-direction:row; align-items:center; gap:7px; color:var(--text); font-size:13px; font-weight:600; }
   .row { display:grid; grid-template-columns: 1fr 1fr; gap:8px; margin-top:8px; }
   .row.three { grid-template-columns: 1fr 1fr 1fr; }
-  label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--mute); }
-  label.check { flex-direction:row; align-items:center; gap:6px; color:var(--ink); font-size:13px; }
-  input[type=number], select { width:100%; padding:6px 7px; border:1px solid var(--line); border-radius:6px; font:inherit; color:var(--ink); background:#fff; }
-  button { padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff; font:inherit; cursor:pointer; color:var(--ink); }
-  button:hover { border-color:#c9c6bf; } button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
-  button:disabled { opacity:.45; cursor:not-allowed; }
   .btns { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
-  .tip { font-size:12px; color:var(--mute); margin-top:6px; padding-left:8px; border-left:2px solid var(--line); }
-  .drop { border:1.5px dashed #c9c6bf; border-radius:10px; padding:16px; text-align:center; color:var(--mute); cursor:pointer; margin-bottom:6px; }
-  .drop.over { border-color:var(--accent); color:var(--accent); }
-  .file { font-size:12px; color:var(--mute); word-break:break-all; }
-  .warns { margin-top:6px; font-size:12px; color:var(--warn); }
-  .bar { display:flex; flex-wrap:wrap; gap:16px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel); font-size:13px; }
-  .bar b { font-variant-numeric: tabular-nums; }
-  .status { margin-left:auto; font-weight:600; }
-  .status.ok { color:var(--ok); } .status.bad { color:var(--warn); }
-  .stage { flex:1; position:relative; min-height:0; }
-  canvas { position:absolute; inset:0; width:100%; height:100%; }
-  .legend { position:absolute; right:16px; bottom:12px; font-size:12px; color:var(--mute); display:flex; gap:14px; background:rgba(246,245,242,.85); padding:4px 8px; border-radius:6px; }
-  .sw { display:inline-block; width:14px; height:3px; vertical-align:middle; margin-right:4px; }
+  .tip { font-size:12px; color:var(--mute); margin-top:8px; padding:7px 10px; background:var(--panel2); border-radius:8px; }
+  .file { font-size:12px; color:var(--mute); word-break:break-word; }
+  .warns { font-size:12px; color:var(--warn); }
+  .warns:empty { display:none; }
   .lock { display:flex; align-items:end; }
   [hidden] { display:none !important; }
-  .ink { margin-top:8px; display:grid; gap:8px; }
+  .ink { margin-top:8px; display:grid; gap:10px; }
   #thinRow { margin-top:10px; }
   .slnum { display:grid; grid-template-columns:1fr 64px auto; gap:6px; align-items:center; margin-top:4px; font-size:12px; color:var(--mute); }
-  .ink input[type=range] { width:100%; }
   .seg { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:6px; }
-  .seg button { display:flex; flex-direction:column; align-items:center; gap:2px; padding:6px 4px; color:var(--mute); font-size:12px; }
-  .seg button svg { width:100%; height:30px; }
-  .seg button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:#f1f4ff; }
-  .revert { width:100%; margin-top:8px; background:#fdecec; border-color:#f6caca; color:#8a1c1c; }
-  .revert:hover { background:#fbdede; border-color:#efb3b3; }
-  #exportBtn { width:100%; margin-top:10px; padding:9px 10px; font-weight:600; }
-  #expNote { margin-top:6px; }
-  .paste { width:100%; margin-bottom:2px; }
-  .hist { display:flex; gap:6px; }
-  .hist button { padding:4px 9px; font-size:13px; }
-  .items { margin-top:6px; border:1px solid var(--line); border-radius:8px; max-height:260px; overflow-y:auto; }
-  .items:empty::before { content:"No items yet. Drop a file, paste, or add text or a pattern."; display:block; padding:10px; font-size:12px; color:var(--mute); }
-  .irow { display:grid; grid-template-columns:18px 18px 1fr 24px 24px; gap:6px; align-items:center; padding:5px 8px; border-bottom:1px solid var(--line); cursor:pointer; font-size:13px; user-select:none; }
-  .irow:last-child { border-bottom:none; }
-  .irow.sel { background:#eef2ff; }
-  .irow.child { padding-left:22px; }
-  .irow.grp { font-weight:600; background:#faf9f7; }
-  .irow.grp.sel { background:#e4eaff; }
+  .seg button { display:flex; flex-direction:column; align-items:center; gap:2px; padding:6px 4px; color:var(--mute); font-size:12px; font-weight:600; }
+  .seg button svg { width:100%; height:28px; }
+  .seg button svg [stroke="#d8d5ce"] { stroke: var(--line2); }
+  .seg button svg [stroke="#fff"] { stroke: var(--panel2); }
+  .seg button[aria-pressed=true], .seg2 button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:var(--soft); }
+  .seg button[aria-pressed=true] svg [stroke="#fff"] { stroke: #1a2f44; }
+  [data-theme=light] .seg button[aria-pressed=true] svg [stroke="#fff"] { stroke: #e3f2f7; }
+  .seg2 { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:6px; }
+  .seg2 button { font-weight:700; color:var(--mute); }
+  .revert { width:100%; margin-top:10px; background:transparent; border:1px dashed var(--line2); color:var(--mute); font-size:13px; font-weight:600; }
+  .revert:hover:not(:disabled) { border-color:var(--warn); color:var(--warn); background:var(--warnSoft); }
+  .rng { display:grid; grid-template-columns:1fr 58px; gap:6px; align-items:center; }
+  .selnote { font-size:12px; color:var(--mute); padding:10px 14px; }
+
+  /* ---------- tooltips ---------- */
+  [data-tip] { position:relative; }
+  [data-tip]:hover::after, [data-tip]:focus-visible::after {
+    content: attr(data-tip); position:absolute; z-index:60; pointer-events:none; white-space:nowrap;
+    left:calc(100% + 10px); top:50%; transform:translateY(-50%);
+    background:var(--text); color:var(--bg); font:700 12px/1.2 "Nunito", sans-serif; padding:6px 9px; border-radius:7px; box-shadow:var(--shadow);
+  }
+  .open[data-tip]::after { display:none !important; }
+  [data-tip-pos=below]:hover::after, [data-tip-pos=below]:focus-visible::after { left:50%; top:calc(100% + 8px); transform:translateX(-50%); }
+  [data-tip-pos=above]:hover::after, [data-tip-pos=above]:focus-visible::after { left:50%; top:auto; bottom:calc(100% + 8px); transform:translateX(-50%); }
+  [data-tip-pos=left]:hover::after, [data-tip-pos=left]:focus-visible::after { left:auto; right:calc(100% + 10px); }
+
+  /* ---------- tool rail ---------- */
+  nav.rail { background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; align-items:center; gap:4px; padding:10px 0; min-height:0; }
+  .rail button { width:40px; height:40px; padding:0; border:none; border-radius:10px; background:transparent; color:var(--mute); display:flex; align-items:center; justify-content:center; }
+  .rail button:hover:not(:disabled) { color:var(--text); background:var(--panel2); }
+  .rail button.on { color:var(--accent); background:var(--soft); }
+  .rail button svg { width:19px; height:19px; }
+  .rail .rsep { width:24px; height:1px; background:var(--line); margin:4px 0; flex-shrink:0; }
+
+  /* ---------- stage ---------- */
+  .stage { position:relative; min-width:0; min-height:0; overflow:hidden; background:var(--bg); }
+  canvas#cv { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .simbar { position:absolute; left:50%; top:12px; transform:translateX(-50%); display:flex; align-items:center; gap:12px; padding:6px 12px 6px 6px; background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); z-index:5; white-space:nowrap; }
+  #simPlay { width:32px; height:32px; padding:0; border:none; border-radius:9px; background:var(--soft); color:var(--accent); display:flex; align-items:center; justify-content:center; }
+  #simPlay svg { width:12px; height:12px; }
+  #simRange { width:200px; }
+  #simTime { font: 12px "JetBrains Mono", monospace; color:var(--mute); min-width:104px; }
+  .simbar label.check { font-size:12px; color:var(--mute); font-weight:600; }
+  .bottombar { position:absolute; left:12px; right:12px; bottom:10px; display:flex; align-items:center; gap:10px; font: 11px "JetBrains Mono", monospace; color:var(--mute); pointer-events:none; z-index:4; }
+  .bottombar > * { pointer-events:auto; }
+  .pill { padding:4px 8px; border:1px solid var(--line); border-radius:6px; background:var(--panel); }
+  .leg { display:flex; align-items:center; gap:6px; letter-spacing:.06em; }
+  .leg i { width:14px; height:0; border-top:1px dashed var(--accent); }
+  .leg i.u { height:8px; border:none; background:repeating-linear-gradient(45deg, var(--unr2) 0 2px, var(--unr1) 2px 5px); }
+  .floatbar { position:absolute; z-index:6; display:flex; align-items:center; gap:2px; padding:4px; background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); }
+  .floatbar button { height:34px; min-width:34px; padding:0 9px; border:none; background:transparent; border-radius:8px; color:var(--text); font-size:13px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:4px; }
+  .floatbar button:hover:not(:disabled) { background:var(--panel2); }
+  .floatbar button svg { width:18px; height:18px; }
+  .floatbar .fsep { width:1px; height:20px; background:var(--line); margin:0 4px; }
+  .menu { position:fixed; z-index:40; min-width:210px; background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); padding:6px; display:flex; flex-direction:column; }
+  .menu > button { display:flex; justify-content:space-between; align-items:center; gap:16px; height:38px; padding:0 10px; border:none; background:transparent; border-radius:8px; text-align:left; font-weight:600; }
+  .menu > button:hover:not(:disabled), .menu > button.open { background:var(--soft); color:var(--accent); }
+  .menu kbd { font: 11px "JetBrains Mono", monospace; color:var(--mute); }
+  .menu .msep { height:1px; background:var(--line); margin:4px 6px; }
+  .menu .mhint { padding:0 10px 6px; font-size:11px; color:var(--mute); }
+  #alignPop .align { display:grid; grid-template-columns:repeat(3, 40px); gap:4px; }
+  #alignPop .align button { height:36px; padding:0; font-size:15px; }
+
+  /* ---------- side panel ---------- */
+  aside { background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; overflow-y:auto; }
+  .sidehead { display:flex; align-items:center; gap:8px; padding:14px 14px 8px; }
+  .sidehead h2 { margin:0; font-size:15px; font-weight:800; }
+  .count { font: 11px "JetBrains Mono", monospace; color:var(--mute); }
+  .sidehead button { height:32px; padding:0 10px; font-size:13px; font-weight:700; }
+  .accentBtn { border-color:var(--accent) !important; background:var(--soft) !important; color:var(--accent); }
+  .items { margin:0 8px; max-height:34vh; overflow-y:auto; display:flex; flex-direction:column; gap:2px; flex-shrink:0; }
+  .irow { display:grid; grid-template-columns:16px 18px 1fr 22px 22px; gap:8px; align-items:center; height:36px; padding:0 8px 0 10px; border-radius:8px; cursor:pointer; font-size:13px; font-weight:600; user-select:none; }
+  .irow:hover { background:var(--panel2); }
+  .irow.sel { background:var(--soft); box-shadow: inset 3px 0 0 var(--accent); }
+  .irow.child { padding-left:28px; }
+  .irow.grp { font-weight:800; }
   .irow.hide .nm, .irow.hide .ic { opacity:.4; }
   .irow.over-top { box-shadow: inset 0 2px 0 var(--accent); } .irow.over-bot { box-shadow: inset 0 -2px 0 var(--accent); }
   .irow .nm { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .irow .nm input { width:100%; font:inherit; padding:1px 4px; }
   .irow .ic { color:var(--mute); text-align:center; font-size:12px; }
-  .irow button.tg { padding:0; border:none; background:none; color:var(--mute); font-size:13px; width:24px; height:20px; }
-  .irow button.tg.off { opacity:.35; }
-  .swb { width:16px; height:16px; border-radius:4px; border:1px solid rgba(0,0,0,.25); padding:0; }
-  .tools { display:flex; flex-wrap:wrap; gap:5px; margin-top:6px; }
-  .tools button, .tools select { padding:4px 8px; font-size:12px; width:auto; }
-  .align { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; margin-top:6px; }
-  .align button { padding:3px 0; font-size:13px; }
-  .pop { position:fixed; z-index:20; background:#fff; border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.15); padding:8px; width:176px; }
+  .irow button.tg { padding:0; border:none; background:none; color:var(--mute); width:22px; height:22px; display:flex; align-items:center; justify-content:center; }
+  .irow button.tg svg { width:15px; height:15px; }
+  .irow button.tg.off { opacity:.3; }
+  .swb { width:14px; height:14px; border-radius:50%; border:1px solid rgba(127,127,127,.5); padding:0; }
+  .tools { display:flex; gap:6px; padding:8px 14px 0; }
+  .tools button { flex:1; height:32px; padding:0; font-size:12px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:6px; }
+  .tools button svg { width:15px; height:15px; }
+  #warns { padding:8px 14px 0; }
+  .divider { height:1px; background:var(--line); margin:12px 0 0; flex-shrink:0; }
+  #emptyPane { padding:14px; }
+  .drop { border:1.5px dashed var(--line2); border-radius:12px; padding:22px 16px; text-align:center; color:var(--mute); cursor:pointer; font-weight:600; }
+  .drop:hover, .drop.over { border-color:var(--accent); color:var(--accent); background:var(--soft); }
+  #selPanel { padding:12px 16px 24px; display:flex; flex-direction:column; gap:12px; }
+  .selhead { display:flex; align-items:baseline; gap:8px; min-width:0; }
+  .selhead #selName { font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .selhead #selType { font-size:12px; color:var(--mute); white-space:nowrap; }
+  .tabs { display:grid; grid-template-columns:repeat(3, 1fr); padding:3px; background:var(--bg); border:1px solid var(--line); border-radius:11px; }
+  .tabs button { height:30px; padding:0; border:none; background:transparent; border-radius:8px; font-size:13px; font-weight:700; color:var(--mute); }
+  .tabs button[aria-selected=true] { background:var(--panel2); color:var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  .pane > details, #posSec { border:none; }
+  details { border-top:1px solid var(--line); padding:10px 0 4px; }
+  .pane > details:first-child, #paneDraw > details:not([hidden]) ~ details { }
+  details > summary { cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center; font: 11px "JetBrains Mono", monospace; letter-spacing:.12em; text-transform:uppercase; color:var(--mute); padding:2px 0; }
+  details > summary::-webkit-details-marker { display:none; }
+  details > summary::after { content:"+"; font-size:14px; } details[open] > summary::after { content:"–"; }
+  details[open] { padding-bottom:12px; }
+  #posSec > summary { display:none; }
+  #posSec { border-top:none; padding-top:0; }
+  .fillTiles { display:grid; grid-template-columns:repeat(5, 1fr); gap:6px; margin-top:8px; }
+  .fillTiles button { height:52px; padding:0; border-radius:9px; font-size:11px; font-weight:700; color:var(--mute); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; }
+  .fillTiles button svg { width:30px; height:18px; }
+  .fillTiles button[aria-pressed=true] { border-color:var(--accent); background:var(--soft); color:var(--accent); }
+  .patSel { display:none !important; }
+  .align { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; }
+
+  /* ---------- colour picker ---------- */
+  .pop { position:fixed; z-index:45; background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); padding:8px; width:176px; }
   .pop .orig { width:100%; display:flex; align-items:center; gap:8px; padding:5px 6px; margin-bottom:6px; font-size:12px; }
-  .pop .orig span { width:22px; height:16px; border-radius:3px; border:1px solid rgba(0,0,0,.2); }
+  .pop .orig span { width:22px; height:16px; border-radius:3px; border:1px solid rgba(127,127,127,.4); }
   .pop .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
-  .pop .grid button { height:28px; padding:0; border-radius:5px; border:1px solid rgba(0,0,0,.18); }
+  .pop .grid button { height:28px; padding:0; border-radius:6px; border:1px solid rgba(127,127,127,.3); }
   .pop button.cur { outline:2px solid var(--accent); outline-offset:1px; }
-  textarea { width:100%; min-height:56px; padding:6px 7px; border:1px solid var(--line); border-radius:6px; font:inherit; resize:vertical; }
-  .rng { display:grid; grid-template-columns:1fr 58px; gap:6px; align-items:center; }
-  .rng input[type=range] { width:100%; }
-  .seg2 { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:6px; }
-  .seg2 button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:#f1f4ff; }
-  .selnote { font-size:12px; color:var(--mute); padding:8px 0; }
+
+  /* ---------- pen popover, machine dialog ---------- */
+  #penPop { width:380px; padding:12px; gap:0; }
+  #penSec > .row:first-child { grid-template-columns:1fr; }
+  #penPop h3, dialog h3 { margin:0; font-size:15px; font-weight:800; }
+  dialog { border:1px solid var(--line); border-radius:14px; background:var(--panel); color:var(--text); padding:0; width:min(480px, 94vw); box-shadow:var(--shadow); }
+  dialog::backdrop { background:rgba(4,3,10,.55); }
+  .dlgHead { display:flex; justify-content:space-between; align-items:center; padding:14px 16px; border-bottom:1px solid var(--line); }
+  .dlgBody { padding:4px 16px 16px; max-height:70vh; overflow:auto; }
+  .dlgBody h4 { margin:16px 0 0; font: 11px "JetBrains Mono", monospace; letter-spacing:.12em; text-transform:uppercase; color:var(--mute); font-weight:400; }
+  .dlgFoot { display:flex; justify-content:flex-end; padding:12px 16px; border-top:1px solid var(--line); }
+  .dlgFoot button { background:var(--accent); color:var(--on); border:none; font-weight:800; padding:8px 18px; }
+
+  /* ---------- narrow screens (iPad portrait, small windows) ---------- */
+  @media (max-width: 1180px) { .stats .sz, #docName { display:none; } }
+  @media (max-width: 980px) {
+    .app { grid-template-columns: 52px 1fr; }
+    aside { position:fixed; right:0; top:56px; bottom:0; width:min(360px, 92vw); z-index:20; transform:translateX(100%); transition:transform .2s; box-shadow:var(--shadow); }
+    body.sideOpen aside { transform:none; }
+    #sideBtn { display:inline-flex; }
+    #expMsg { right:14px; }
+    .logo small, .stats, #penBtn .sub { display:none; }
+    #simRange { width:110px; }
+  }
 </style>
 </head>
 <body>
 <div class="app">
+
+<header class="top">
+  <div class="logo">
+    <svg viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true"><g fill="currentColor"><rect x="4" y="0" width="1" height="1"/><rect x="3" y="1" width="3" height="1"/><rect x="1" y="2" width="7" height="1"/><rect x="0" y="3" width="2" height="1"/><rect x="3" y="3" width="3" height="1"/><rect x="7" y="3" width="2" height="1"/><rect x="0" y="4" width="9" height="1"/><rect x="1" y="5" width="3" height="1"/><rect x="5" y="5" width="3" height="1"/><rect x="2" y="6" width="2" height="1"/><rect x="5" y="6" width="2" height="1"/><rect x="3" y="7" width="1" height="1"/><rect x="5" y="7" width="1" height="1"/><rect x="4" y="8" width="1" height="1"/></g></svg>
+    <div><b>A1 PLOTTER</b><small>PEN PLOTTER · A1 MINI</small></div>
+  </div>
+  <div class="vsep"></div>
+  <span id="docName"></span>
+  <button class="chip" id="penBtn" aria-haspopup="true" data-tip="Pen and its settings" data-tip-pos="below"><span class="dot"></span><b id="penName">Fine</b><span class="sub mono" id="penWLab">0.30 mm</span><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></button>
+  <div class="spacer"></div>
+  <div class="stats">
+    <span class="sz">SIZE <b id="sSize">–</b></span><span>LINE <b id="sDraw">–</b></span><span>LIFTS <b id="sLifts">–</b></span><span>TIME <b id="sTime">–</b></span>
+  </div>
+  <span class="status" id="sStatus" data-tip-pos="below"></span>
+  <button class="ibtn" id="themeBtn" aria-label="Switch to light theme" data-tip="Light theme" data-tip-pos="below"></button>
+  <button class="ibtn" id="machBtn" aria-label="Machine and print settings" data-tip="Machine and print settings" data-tip-pos="below"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 5h4M11 5h4M3 13h8M15 13h0"/><circle cx="9" cy="5" r="2"/><circle cx="13" cy="13" r="2"/></svg></button>
+  <button id="exportBtn" disabled><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.5v8M3.5 6L7 9.5 10.5 6M2 12.5h10" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg><span id="exportLab">Export .gcode.3mf</span></button>
+  <button class="ibtn" id="sideBtn" aria-label="Items and settings" data-tip="Items and settings" data-tip-pos="left"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 5h12M3 9h12M3 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+</header>
+<div id="expMsg"><div id="expWarn"></div><div id="expNote"></div></div>
+
+<nav class="rail" aria-label="Tools">
+  <button id="toolSel" class="on" aria-label="Select and move" data-tip="Select and move (V)"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4 2.5l9.5 6-4.2 1.1L7.6 14z"/></svg></button>
+  <button id="toolPan" aria-label="Pan the view" data-tip="Pan the view (H, or hold Space)"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V4.5a1.2 1.2 0 012.4 0V8M8.4 8V3.3a1.2 1.2 0 012.4 0V8M10.8 8V4.3a1.2 1.2 0 012.4 0v6.2a5 5 0 01-5 5H8a4.5 4.5 0 01-3.6-1.8L2.6 11a1.2 1.2 0 011.9-1.5L6 11"/></svg></button>
+  <div class="rsep"></div>
+  <button id="railOpen" aria-label="Open files" data-tip="Open SVG, image or STL files (Ctrl+O)"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.5 5.5v8a1 1 0 001 1h11a1 1 0 001-1v-6a1 1 0 00-1-1H9L7.5 4.5h-4a1 1 0 00-1 1z"/></svg></button>
+  <button id="pasteBtn" aria-label="Paste image or SVG code" data-tip="Paste image or SVG code (Ctrl+V)"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="4" y="3.5" width="10" height="12" rx="1.5"/><path d="M7 3.5V2.5h4v1M7 8h4M7 11h4"/></svg></button>
+  <button id="addText" aria-label="Add text" data-tip="Add text (T)"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4.5h10M9 4.5v10"/></svg></button>
+  <button id="railGen" aria-label="Add a pattern" data-tip="Add a pattern generator"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="9" cy="9" r="6.5"/><circle cx="11.2" cy="9" r="3.2"/><circle cx="6.8" cy="9" r="3.2"/></svg></button>
+  <button id="railStl" aria-label="Add a 3D model" data-tip="Add a 3D model (STL)"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M9 2l6 3.5v7L9 16l-6-3.5v-7z"/><path d="M3 5.5l6 3.5 6-3.5M9 9v7"/></svg></button>
+  <div class="rsep"></div>
+  <button id="undoBtn" aria-label="Undo" data-tip="Undo (Ctrl+Z)" disabled><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L3 7l3 3M3 7h8a4 4 0 010 8H9"/></svg></button>
+  <button id="redoBtn" aria-label="Redo" data-tip="Redo (Ctrl+Shift+Z)" disabled><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l3 3-3 3M15 7H7a4 4 0 000 8h2"/></svg></button>
+  <div class="spacer"></div>
+  <button id="zIn" aria-label="Zoom in" data-tip="Zoom in (+ or scroll)"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="5"/><path d="M12 12l3.5 3.5M6 8h4M8 6v4"/></svg></button>
+  <button id="zOut" aria-label="Zoom out" data-tip="Zoom out (−)"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="5"/><path d="M12 12l3.5 3.5M6 8h4"/></svg></button>
+  <button id="zFit" aria-label="Show the whole bed" data-tip="Show the whole bed (0)"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5v-4h4M11.5 2.5h4v4M15.5 11.5v4h-4M6.5 15.5h-4v-4"/></svg></button>
+</nav>
+
+<main class="stage">
+  <canvas id="cv"></canvas>
+  <div class="simbar">
+    <button id="simPlay" aria-label="Play the plot" data-tip="Play the plot" data-tip-pos="below"></button>
+    <input type="range" id="simRange" min="0" max="1000" value="1000" aria-label="Plot progress">
+    <span id="simTime">–</span>
+    <label class="check"><input type="checkbox" id="showTravel"> Travel</label>
+    <label class="check"><input type="checkbox" id="trueW" checked> True pen width</label>
+  </div>
+  <div class="floatbar" id="floatBar" hidden>
+    <button id="rotL" aria-label="Rotate 90° left" data-tip="Rotate 90° left" data-tip-pos="above"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 9a5 5 0 105-5H6M8 1.5L5.5 4 8 6.5"/></svg></button>
+    <button id="rotR" aria-label="Rotate 90° right" data-tip="Rotate 90° right" data-tip-pos="above"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M14 9a5 5 0 11-5-5h3M10 1.5L12.5 4 10 6.5"/></svg></button>
+    <button id="mirX" aria-label="Mirror left to right" data-tip="Mirror left to right" data-tip-pos="above"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M9 2v14M7 4L2 13h5zM11 4l5 9h-5z"/></svg></button>
+    <button id="mirY" aria-label="Mirror front to back" data-tip="Mirror front to back" data-tip-pos="above"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 9h14M4 7l9-5v5zM4 11l9 5v-5z"/></svg></button>
+    <div class="fsep"></div>
+    <button id="fit" data-tip="As large as it fits, centred on the bed" data-tip-pos="above">Fit</button>
+    <button id="centre" data-tip="Centre on the bed" data-tip-pos="above">Centre</button>
+    <button id="alignToggle" aria-haspopup="true" data-tip="Align" data-tip-pos="above">Align<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" style="width:10px;height:10px"><path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></button>
+  </div>
+  <div class="bottombar">
+    <span class="pill" id="zoomLab">100%</span>
+    <span class="leg"><i></i>PLOTTING AREA</span>
+    <span class="leg"><i class="u"></i>PEN CAN'T REACH</span>
+    <span class="spacer"></span>
+    <span id="cursorXY"></span>
+  </div>
+</main>
+
 <aside>
-  <h1>A1 Plotter</h1>
-  <div class="drop" id="drop">Drop an SVG, PNG, JPEG or STL here, or click to choose</div>
+  <div class="sidehead">
+    <h2>Items</h2><span class="count" id="itemCount"></span>
+    <span class="spacer"></span>
+    <button id="importBtn" data-tip="Open SVG, image or STL files" data-tip-pos="below">Import</button>
+    <button id="addBtn" class="accentBtn" aria-haspopup="true">+ Add</button>
+  </div>
   <input type="file" id="fileIn" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp,.stl" hidden multiple>
-  <button id="pasteBtn" class="paste">Paste image or SVG code</button>
-  <div class="tip">Or press Ctrl+V / ⌘V anywhere. Works with screenshots, Copy Image from a browser, and SVG code. Copied files from Finder or Explorer don't paste: drop them instead.</div>
+  <div class="items" id="itemList"></div>
+  <div class="tools">
+    <button id="grpBtn" data-tip="Group (Ctrl+G)" data-tip-pos="below"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="1.5" width="8" height="8" rx="1.5"/><rect x="6.5" y="6.5" width="8" height="8" rx="1.5"/></svg>Group</button>
+    <button id="ungrpBtn" data-tip="Ungroup (Ctrl+Shift+G)" data-tip-pos="below">Ungroup</button>
+    <button id="dupBtn" data-tip="Duplicate (Ctrl+D)" data-tip-pos="below"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3a1.5 1.5 0 00-1.5-1.5h-6A1.5 1.5 0 002 3v6.5A1.5 1.5 0 003.5 11H5"/></svg>Copy</button>
+    <button id="delBtn" aria-label="Delete" data-tip="Delete (Delete key)" data-tip-pos="below"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.7 9h5.6l.7-9"/></svg></button>
+  </div>
   <div class="warns" id="warns"></div>
-
-  <details open id="itemsSec"><summary>Items</summary>
-    <div class="tools">
-      <button id="addText">+ Text</button>
-      <select id="addGen" title="Add a pattern generator"><option value="">+ Pattern…</option></select>
-    </div>
-    <div class="items" id="itemList"></div>
-    <div class="tools">
-      <button id="grpBtn" title="Group the selected items (Ctrl+G)">Group</button>
-      <button id="ungrpBtn" title="Ungroup (Ctrl+Shift+G)">Ungroup</button>
-      <button id="dupBtn" title="Duplicate (Ctrl+D)">Duplicate</button>
-      <button id="delBtn" title="Delete (Delete / Backspace)">Delete</button>
-    </div>
-    <div class="align" id="alignBar">
-      <button data-al="l" title="Align left">⇤</button><button data-al="hc" title="Align centres left to right">↔</button><button data-al="r" title="Align right">⇥</button>
-      <button data-al="t" title="Align top">⤒</button><button data-al="vc" title="Align centres front to back">↕</button><button data-al="b" title="Align bottom">⤓</button>
-    </div>
-    <div class="tip">Top of the list sits on top and plots last. Drag rows to reorder. Click an item on the preview to select it (a group selects as a whole; pick one member in the list). Shift or Ctrl/⌘ click adds to the selection. Align uses the selection, or the plotting area for one item.</div>
-  </details>
-
+  <div class="divider"></div>
+  <div id="emptyPane">
+    <div class="drop" id="drop">Drop an SVG, PNG, JPEG or STL anywhere, or click to choose</div>
+    <div class="tip">Paste with Ctrl+V / ⌘V: screenshots, Copy Image from a browser, and SVG code. Files copied in Finder or Explorer don't paste: drop them instead. Add text or a pattern from the tool rail or + Add.</div>
+  </div>
   <div id="selNote" class="selnote" hidden></div>
-
+  <div id="selPanel" hidden>
+    <div class="selhead"><span id="selName"></span><span id="selType"></span></div>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-pane="posSec" aria-selected="true">Position</button>
+      <button role="tab" data-pane="paneDraw" aria-selected="false">Drawing</button>
+      <button role="tab" data-pane="paneHalo" aria-selected="false">Halo</button>
+    </div>
+    <div class="pane" id="posPane">
   <details open id="posSec"><summary>Size and position</summary>
     <div class="row three">
       <label><span id="wLab">Width (mm)</span><input type="number" id="w" step="0.5" min="0.1"></label>
@@ -136,16 +351,12 @@
     </div>
     <div class="row">
       <label>Rotate (°)<input type="number" id="rotDeg" step="1" value="0"></label>
-      <div class="lock btns" style="margin:0"><button id="rotL" title="Rotate 90° left">⟲ 90</button><button id="rotR" title="Rotate 90° right">⟳ 90</button></div>
-    </div>
-    <div class="btns">
-      <button id="mirX">Mirror ↔</button><button id="mirY">Mirror ↕</button>
-      <button id="fit">Fit</button><button id="centre">Centre</button>
+      <div></div>
     </div>
     <button id="revert" class="revert">Revert to original</button>
-    <div class="tip">Drag on the preview to move; drag a handle to resize. Shift while dragging flips Uniform. Arrow keys nudge 0.5 mm (Shift: 5 mm). Fit makes the selection as large as it can be, centred on the bed. Revert restores the item's own size, no rotation or mirroring, centred.</div>
-  </details>
-
+    <div class="tip">Drag on the preview to move; drag a handle to resize (Shift flips Uniform). Arrow keys nudge 0.5 mm (Shift: 5 mm). Rotate, mirror, Fit, Centre and Align sit in the bar above the selection. Revert restores the item's own size, no rotation or mirroring, centred.</div>
+  </details></div>
+    <div class="pane" id="paneDraw" hidden>
   <details open id="imgSec" data-for="image"><summary>Image</summary>
     <div class="seg2" id="imgMode"><button data-v="trace" aria-pressed="true">Trace (lines and fills)</button><button data-v="stipple" aria-pressed="false">Stipple (dots)</button></div>
     <label class="check" style="margin-top:8px"><input type="checkbox" data-k="bgOn" id="bgOn"> Remove background</label>
@@ -155,7 +366,6 @@
       <div class="tip">For plain backgrounds: the colour around the image's border is removed. Areas of that colour inside the subject stay.</div>
     </div>
   </details>
-
   <details open id="inkSec" data-for="svg image:trace"><summary>Ink</summary>
     <div class="ink">
       <label>Ink: anything darker than <b id="thrVal">50%</b><input type="range" data-k="thr" id="thr" min="5" max="95" step="1" value="50"></label>
@@ -165,7 +375,6 @@
     </div>
     <div class="tip">Close gaps joins open lines whose ends nearly meet, so they can be filled (with Fill → All closed shapes).</div>
   </details>
-
   <details open id="linesSec" data-for="svg image:trace"><summary>Lines</summary>
     <div class="seg" id="lineMode" role="radiogroup" aria-label="How to draw lines">
       <button data-v="centre" aria-pressed="true" title="Pen follows the centre of each line">
@@ -185,7 +394,6 @@
     </div>
     <div class="file" id="thinNote"></div>
   </details>
-
   <details open id="textSec" data-for="text"><summary>Text</summary>
     <label>Text<textarea data-k="txt" id="txt" rows="3">Hello</textarea></label>
     <div class="row">
@@ -209,7 +417,6 @@
     <div class="row"><label>Tilt <b id="hwRotVal"></b><input type="range" data-k="hwRot" id="hwRot" min="0" max="100" value="0"></label><label>Size <b id="hwSizeVal"></b><input type="range" data-k="hwSize" id="hwSize" min="0" max="100" value="0"></label></div>
     <div class="row"><label>Wobble <b id="hwWobbleVal"></b><input type="range" data-k="hwWobble" id="hwWobble" min="0" max="100" value="0"></label><label>Seed<div class="rng"><input type="number" data-k="hwSeed" id="hwSeed" min="1" step="1" value="1"><button id="hwRoll" type="button" title="New variation">↻</button></div></label></div>
   </details>
-
   <details open id="stipSec" data-for="image:stipple"><summary>Stipple</summary>
     <div class="row">
       <label>Method<select data-k="sMethod" id="sMethod"><option value="ed">Error diffusion</option><option value="halftone">Halftone</option></select></label>
@@ -232,12 +439,10 @@
     <label>Seed<input type="number" data-k="sSeed" id="sSeed" min="1" step="1" value="1"></label>
     <div class="file" id="sNote"></div>
   </details>
-
   <details open id="genSec" data-for="gen"><summary>Pattern</summary>
     <label>Type<select id="gType" data-k="gType"></select></label>
     <div id="genParams"></div>
   </details>
-
   <details open id="stlSec" data-for="stl"><summary>3D model</summary>
     <div class="seg2" id="m3style"><button data-v="edges" aria-pressed="true">Edges</button><button data-v="contours" aria-pressed="false">Contours</button></div>
     <div class="row"><label>Orbit <b id="m3yawVal"></b><input type="range" data-k="m3yaw" id="m3yaw" min="-180" max="180" value="30"></label><label>Tilt <b id="m3pitchVal"></b><input type="range" data-k="m3pitch" id="m3pitch" min="-90" max="90" value="25"></label></div>
@@ -247,10 +452,10 @@
     <div class="tip">Edges: outline plus sharp creases (faces meeting at more than the crease angle); flat areas stay clean. Contours: slices through the model, like a topographic map. Model coordinates: Z up. Size it with Size and position.</div>
     <div class="file" id="m3note"></div>
   </details>
-
   <details open id="fillSec" data-for="svg image:trace text"><summary>Fill</summary>
+    <div class="fillTiles" id="fillTiles" role="radiogroup" aria-label="Fill pattern"><button type="button" data-v="none" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="3" y="2" width="26" height="16" rx="2"/></svg>None</button><button type="button" data-v="hatch" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 14L14 2M2 20L22 0M8 20L28 0M14 20L30 4M20 20L30 10"/></svg>Hatch</button><button type="button" data-v="cross" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 14L14 2M2 20L22 0M8 20L28 0M14 20L30 4M2 6L16 20M2 0L22 20M8 0L28 20M14 0L30 16"/></svg>Cross</button><button type="button" data-v="zigzag" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 6l4-4 4 4 4-4 4 4 4-4 4 4 4-4M2 14l4-4 4 4 4-4 4 4 4-4 4 4 4-4"/></svg>Zigzag</button><button type="button" data-v="waves" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 5c3-4 6-4 9 0s6 4 9 0 6-4 9 0M2 14c3-4 6-4 9 0s6 4 9 0 6-4 9 0"/></svg>Waves</button><button type="button" data-v="concentric" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><ellipse cx="16" cy="10" rx="13" ry="8.5"/><ellipse cx="16" cy="10" rx="8.5" ry="5.5"/><ellipse cx="16" cy="10" rx="4" ry="2.5"/></svg>Rings</button><button type="button" data-v="spiral" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M16 10c0-1 1.5-1.5 2.5-.5s.5 3-1.5 3.5-4.5-1-4.5-3.5 3-5 6-4.5 5.5 3.5 5 6.5-4 6-8 5.5-7.5-4-7-8 4.5-7.5 9-7.5 9.5 3 10 7"/></svg>Spiral</button><button type="button" data-v="swirl" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 4c6 0 8 6 14 6s8-6 14-6M2 10c6 0 8 6 14 6s8-4 14-2M2 16c5 0 7 2 12 2"/></svg>Swirl</button><button type="button" data-v="hilbert" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M4 18V12H10V18H16V12M16 12V2H10V8H4V2M16 2H22V8H28V2M28 2V12H22V18H28"/></svg>Hilbert</button><button type="button" data-v="stipple" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><g fill="currentColor" stroke="none"><circle cx="5" cy="4" r="1.3"/><circle cx="13" cy="6" r="1.3"/><circle cx="22" cy="3" r="1.3"/><circle cx="28" cy="9" r="1.3"/><circle cx="8" cy="12" r="1.3"/><circle cx="18" cy="11" r="1.3"/><circle cx="4" cy="17" r="1.3"/><circle cx="14" cy="17" r="1.3"/><circle cx="24" cy="16" r="1.3"/></g></svg>Dots</button></div>
     <div class="row">
-      <label>Pattern<select data-k="pattern" id="pattern"><option value="none">None (outlines only)</option><option value="hatch" selected>Hatching</option><option value="cross">Crosshatch</option><option value="zigzag">Zigzag</option><option value="waves">Waves</option><option value="concentric">Concentric</option><option value="spiral">Spiral</option><option value="swirl">Swirl (flow)</option><option value="hilbert">Hilbert curve</option><option value="stipple">Stipple dots</option></select></label>
+      <label class="patSel">Pattern<select data-k="pattern" id="pattern"><option value="none">None (outlines only)</option><option value="hatch" selected>Hatching</option><option value="cross">Crosshatch</option><option value="zigzag">Zigzag</option><option value="waves">Waves</option><option value="concentric">Concentric</option><option value="spiral">Spiral</option><option value="swirl">Swirl (flow)</option><option value="hilbert">Hilbert curve</option><option value="stipple">Stipple dots</option></select></label>
       <label class="fillOpt" data-for="svg image:trace">Which shapes<select data-k="fillWhich" id="fillWhich"><option value="svg">Follow the SVG</option><option value="all">All closed shapes</option></select></label>
     </div>
     <div class="row fillOpt lineFillOpt">
@@ -299,17 +504,40 @@
     <div class="tip pat pat-hilbert fillOpt">Hilbert is one unbroken line in a rectangle; curved edges cut it into pieces.</div>
     <div class="tip pat pat-stipple fillOpt">Stipple: one lift per dot (~0.3–0.6 s each). Watch the time.</div>
     <button class="revert" id="fillRevert">Revert to defaults</button>
-  </details>
-
-  <details id="haloSec" data-for="svg image text gen stl"><summary>Halo</summary>
+  </details></div>
+    <div class="pane" id="paneHalo" hidden>
+  <details open id="haloSec" data-for="svg image text gen stl"><summary>Halo</summary>
     <label class="check"><input type="checkbox" data-k="haloOn" id="haloOn"> Blank a margin around this item</label>
     <div class="row"><label>Margin (mm)<input type="number" data-k="haloW" id="haloW" step="0.5" min="0.1" value="2"></label>
       <label>Shape<select data-k="haloShape" id="haloShape"><option value="follow">Follow the item</option><option value="box">Rounded box</option></select></label></div>
     <label class="check"><input type="checkbox" data-k="haloEdge" id="haloEdge"> Draw the halo's edge</label>
     <div class="tip">Lines of every item below this one are cut away inside the margin, so text stays readable over a busy picture.</div>
-  </details>
+  </details></div>
+  </div>
+</aside>
+</div>
 
-  <details id="penSec"><summary>Pen</summary>
+<div class="menu" id="addMenu" hidden>
+  <button id="mOpen">Open file…<kbd>Ctrl+O</kbd></button>
+  <div class="mhint">SVG, PNG, JPEG, WebP, STL</div>
+  <button id="mPaste">Paste image or SVG code<kbd>Ctrl+V</kbd></button>
+  <div class="msep"></div>
+  <button id="mText">Text<kbd>T</kbd></button>
+  <button id="mGen">Pattern<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></button>
+  <button id="mStl">3D model (STL)…</button>
+</div>
+<div class="menu" id="genMenu" hidden></div>
+<div class="menu" id="alignPop" hidden>
+  <div class="mhint" id="alignHint">Align to the plotting area</div>
+  <div class="align" id="alignBar">
+    <button data-al="l" aria-label="Align left" data-tip="Left" data-tip-pos="below">⇤</button><button data-al="hc" aria-label="Align centres left to right" data-tip="Centre" data-tip-pos="below">↔</button><button data-al="r" aria-label="Align right" data-tip="Right" data-tip-pos="below">⇥</button>
+    <button data-al="t" aria-label="Align top" data-tip="Back" data-tip-pos="below">⤒</button><button data-al="vc" aria-label="Align centres front to back" data-tip="Middle" data-tip-pos="below">↕</button><button data-al="b" aria-label="Align bottom" data-tip="Front" data-tip-pos="below">⤓</button>
+  </div>
+</div>
+<div class="menu" id="penPop" hidden>
+  <h3>Pen</h3>
+  
+  <div id="penSec">
     <div class="row">
       <label>Preset<select id="preset"></select></label>
       <label>Line width (mm)<input type="number" id="penW" step="0.05" min="0.05"></label>
@@ -329,9 +557,14 @@
     <div class="tip">Tip offset: where this pen draws compared with the reference pen (BIC ballpoint in the 9 mm holder = 0, 0). X should stay 0 in every holder; Y depends on the holder and the pen's barrel (Sharpie in the 13 mm holder: 0, −3). Measure a new holder or pen with the holder check.</div>
     <div class="tip">Ballpoints: ink the ball on scrap first; 5–6 sheets underneath help them start.</div>
     <button class="revert" data-revert="penSec">Revert to defaults</button>
-  </details>
-
-  <details id="machSec"><summary>Machine</summary>
+  </div>
+</div>
+<dialog id="machDlg" aria-labelledby="machTitle">
+  <div class="dlgHead"><h3 id="machTitle">Machine and print settings</h3><button class="ibtn" id="machClose" aria-label="Close"><svg viewBox="0 0 14 14" aria-hidden="true" style="width:14px;height:14px"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+  <div class="dlgBody">
+    <h4>Machine</h4>
+    
+  <div id="machSec">
     <div class="row">
       <label>Bed width (mm)<input type="number" id="bedW" step="1" value="180"></label>
       <label>Bed depth (mm)<input type="number" id="bedH" step="1" value="180"></label>
@@ -346,41 +579,20 @@
     </div>
     <div class="tip">Sliding holder (Dec 9): the pen sits in line with the nozzle left to right and 27 mm in front of it, so it can't reach the back 27 mm of the bed. Pen-up height is 2 mm above the paper: tape the paper flat.</div>
     <button class="revert" data-revert="machSec">Revert to defaults</button>
-  </details>
-
-  <details open id="expSec"><summary>Export</summary>
+  </div>
+    <h4>Print</h4>
+    
+  <div id="expSec">
     <div class="row">
       <label class="check"><input type="checkbox" id="placement" checked> Placement check</label>
     </div>
     <div class="tip">Placement check: before drawing, the raised pen traces the drawing's outer box so you can see where it lands on the paper.</div>
-    <button class="primary" id="exportBtn" disabled>Export .gcode.3mf</button>
-    <div class="warns" id="expWarn"></div>
-    <div class="file" id="expNote"></div>
     <div class="tip">In Bambu Studio: open the file, then Send. Tape the paper down first. The pen stays in its holder; it starts drawing straight after homing.</div>
     <button class="revert" data-revert="expSec">Revert to defaults</button>
-  </details>
-</aside>
-
-<main>
-  <div class="bar">
-    <span class="hist"><button id="undoBtn" title="Undo (Ctrl+Z / ⌘Z)" disabled>↶ Undo</button><button id="redoBtn" title="Redo (Ctrl+Shift+Z / ⌘⇧Z)" disabled>↷ Redo</button></span>
-    <span>Size <b id="sSize">–</b></span>
-    <span>Line <b id="sDraw">–</b></span>
-    <span>Pen lifts <b id="sLifts">–</b></span>
-    <span>Time <b id="sTime">–</b></span>
-    <span class="status" id="sStatus"></span>
   </div>
-  <div class="stage">
-    <canvas id="cv"></canvas>
-    <div class="legend">
-      <span><span class="sw" style="background:#1d1d1f"></span>pen down</span>
-      <span><span class="sw" style="background:#f0a0a0"></span>travel</span>
-      <span><span class="sw" style="background:#15803d"></span>plotting area</span>
-      <label class="check" style="font-size:12px"><input type="checkbox" id="showTravel"> show travel</label>
-    </div>
   </div>
-</main>
-</div>
+  <div class="dlgFoot"><button id="machDone">Done</button></div>
+</dialog>
 
 <script>
 // ---------- SVG import: SVG text -> shapes in user units ----------
@@ -2692,7 +2904,8 @@ const PRESETS = {
   broad:  { name: "Broad: Sharpie, Crayola, highlighter (untested)", penW: 2.0, speed: 20, accel: 1500, dwell: 0, lift: 30 },
 };
 for (const [k, p] of Object.entries(PRESETS)) $("preset").add(new Option(p.name, k));
-function applyPreset() { const p = PRESETS[$("preset").value]; for (const k of ["penW", "speed", "accel", "dwell", "lift", "tipX", "tipY"]) if (k in p) $(k).value = p[k]; }
+function applyPreset() { const p = PRESETS[$("preset").value]; for (const k of ["penW", "speed", "accel", "dwell", "lift", "tipX", "tipY"]) if (k in p) $(k).value = p[k]; penUI(); }
+function penUI() { const p = PRESETS[$("preset").value]; $("penName").textContent = p ? p.name.split(/[:(]/)[0].trim() : "Pen"; const w = parseFloat($("penW").value); $("penWLab").textContent = isFinite(w) ? w.toFixed(2) + " mm" : ""; }
 applyPreset();
 
 const Z_DRAW = 2.1, COMPRESS = 1.0;
@@ -3019,6 +3232,7 @@ function clipOut(strokes, halo) {
 // ---------- compute everything ----------
 let pending = null;
 function update(sync = true) {
+  penUI();
   if (sync) syncPosFields();
   sectionUI();
   $("expNote").textContent = "";
@@ -3045,11 +3259,12 @@ function compute() {
   result = { parts: per.map(p => ({ it: p.it, strokes: p.edge && p.edge.length ? [...p.strokes, ...p.edge] : p.strokes })) };
   result.strokes = result.parts.flatMap(p => p.strokes);
   notesUI();
-  stats(M); draw(M);
+  simStop(); sim.t = 1; simPrepare(M);
+  stats(M); draw(M); simUI();
 }
 function stats(M) {
   const S0 = result.strokes;
-  if (!S0.length) { for (const k of ["sSize", "sDraw", "sLifts", "sTime"]) $(k).textContent = "–"; $("sStatus").textContent = items.length ? "" : "No drawing loaded"; $("sStatus").className = "status"; window.__exportBlocked = true; exportUI(); return; }
+  if (!S0.length) { for (const k of ["sSize", "sDraw", "sLifts", "sTime"]) $(k).textContent = "–"; $("sStatus").textContent = ""; $("sStatus").className = "status"; window.__exportBlocked = true; exportUI(); return; }
   const P = pen(), S = Fill.stats(S0, P, { x: M.centre.x - M.offX, y: M.centre.y - M.offY });
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const s of S0) for (const p of s.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
@@ -3059,55 +3274,132 @@ function stats(M) {
   const m = Math.round(S.seconds / 60);
   $("sTime").textContent = S.seconds < 90 ? `${Math.round(S.seconds)} s` : m < 120 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
   const a = M.area, out = x0 < a.x0 - 1e-6 || y0 < a.y0 - 1e-6 || x1 > a.x1 + 1e-6 || y1 > a.y1 + 1e-6;
-  $("sStatus").textContent = out ? "Outside the plotting area: export blocked" : "Inside the plotting area";
+  $("sStatus").textContent = out ? "Outside area" : "Ready";
+  $("sStatus").dataset.tip = out ? "Part of the drawing is outside the plotting area: export blocked" : "Inside the plotting area";
   $("sStatus").className = "status " + (out ? "bad" : "ok");
   window.__exportBlocked = out;
   exportUI();
 }
 
 // ---------- preview ----------
+// theme colours for the canvas, read from the page's CSS variables
+let themeCache = null;
+function TC() {
+  const th = document.documentElement.dataset.theme || "dark";
+  if (themeCache && themeCache.th === th) return themeCache;
+  const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue("--" + n).trim();
+  const c = { th, dark: th !== "light" };
+  for (const n of ["bg", "panel", "panel2", "line", "line2", "text", "mute", "accent", "accent2", "warn", "bed", "grid", "gridMajor", "star", "star2", "ink", "unr1", "unr2", "glow"]) c[n] = v(n);
+  const pc = document.createElement("canvas"); pc.width = pc.height = 10;
+  const pg = pc.getContext("2d"); pg.fillStyle = c.unr1; pg.fillRect(0, 0, 10, 10);
+  pg.strokeStyle = c.unr2; pg.lineWidth = 2; pg.beginPath();
+  for (let i = -10; i <= 20; i += 5) { pg.moveTo(i, 10); pg.lineTo(i + 10, 0); }
+  pg.stroke(); c.hatchCanvas = pc; c.hatch = null;
+  return themeCache = c;
+}
+// preview colour of an item: on the dark theme, near-black ink shows as the theme's ink colour and dark colours are lifted
+function shownColour(hex) {
+  const c = TC(); if (!c.dark || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const [r, g, b] = hexRgb(hex), L = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (L < 0.2) return c.ink;
+  if (L < 0.5) { const m = x => Math.round(x + (255 - x) * 0.4); return `rgb(${m(r)},${m(g)},${m(b)})`; }
+  return hex;
+}
+const RUL = 22;                       // ruler band, px
+let view = { z: 1, px: 0, py: 0 };    // zoom and pan of the bed view
+function layout(M, W, H) {
+  const top = 64, bottom = 40, left = RUL + 18, right = 18;
+  const aw = Math.max(50, W - left - right), ah = Math.max(50, H - top - bottom - RUL);
+  const k0 = Math.min(aw / M.bedW, ah / M.bedH), k = k0 * view.z;
+  const ox = left + (aw - M.bedW * k) / 2 + view.px, oy = top + RUL + (ah + M.bedH * k) / 2 + view.py;
+  return { ox, oy, k, k0 };
+}
+const STARS = (() => { let s = 7; const r = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646; return Array.from({ length: 110 }, () => ({ x: r(), y: r(), z: r() < 0.25 ? 2.5 : r() < 0.6 ? 2 : 1.5, b: r() < 0.3 })); })();
+let sim = { t: 1, playing: false, raf: 0, cum: [], total: 0, cols: [] };
 function draw(M) {
   const cv = $("cv"), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
   cv.width = W * dpr; cv.height = H * dpr;
   const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  const pad = 24, k = Math.min((W - 2 * pad) / M.bedW, (H - 2 * pad) / M.bedH);
-  const ox = (W - M.bedW * k) / 2, oy = (H + M.bedH * k) / 2;
+  const C = TC();
+  const { ox, oy, k } = layout(M, W, H);
   const T = p => [ox + p.x * k, oy - p.y * k];
   vp = { ox, oy, k };
+  // stars
+  for (const st of STARS) { g.fillStyle = st.b ? C.star2 : C.star; g.fillRect(Math.round(st.x * W), Math.round(st.y * H), st.z, st.z); }
   const rect = (x0, y0, x1, y1) => { const [a, b] = T({ x: x0, y: y1 }), [c, d] = T({ x: x1, y: y0 }); return [a, b, c - a, d - b]; };
-  g.fillStyle = "#fff"; g.fillRect(...rect(0, 0, M.bedW, M.bedH));
-  g.fillStyle = "rgba(0,0,0,.07)";
-  const r = M.reach;
-  if (r.x1 < M.bedW) g.fillRect(...rect(r.x1, 0, M.bedW, M.bedH));
-  if (r.y1 < M.bedH) g.fillRect(...rect(0, r.y1, Math.min(r.x1, M.bedW), M.bedH));
-  if (r.x0 > 0) g.fillRect(...rect(0, 0, r.x0, M.bedH));
-  if (r.y0 > 0) g.fillRect(...rect(0, 0, M.bedW, r.y0));
-  g.strokeStyle = "#c9c6bf"; g.lineWidth = 1; g.strokeRect(...rect(0, 0, M.bedW, M.bedH));
-  g.strokeStyle = "rgba(0,0,0,.05)"; g.beginPath();
-  for (let x = 10; x < M.bedW; x += 10) { const [a, b] = T({ x, y: 0 }), [, d] = T({ x, y: M.bedH }); g.moveTo(a, b); g.lineTo(a, d); }
-  for (let y = 10; y < M.bedH; y += 10) { const [a, b] = T({ x: 0, y }), [c] = T({ x: M.bedW, y }); g.moveTo(a, b); g.lineTo(c, b); }
-  g.stroke();
-  g.strokeStyle = "#15803d"; g.setLineDash([5, 4]); g.strokeRect(...rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1)); g.setLineDash([]);
-  const [cx, cy] = T(M.centre); g.strokeStyle = "#9a978f"; g.beginPath(); g.moveTo(cx - 6, cy); g.lineTo(cx + 6, cy); g.moveTo(cx, cy - 6); g.lineTo(cx, cy + 6); g.stroke();
-  g.fillStyle = "#9a978f"; g.font = "11px sans-serif"; g.fillText("front of printer", ox + 4, oy + 14); g.fillText("back", ox + 4, oy - M.bedH * k - 6);
-  const P = pen();
+  g.fillStyle = C.bed; g.fillRect(...rect(0, 0, M.bedW, M.bedH));
+  // grid: 10 mm, stronger every 50 mm
+  for (const [step, col] of [[10, C.grid], [50, C.gridMajor]]) {
+    g.strokeStyle = col; g.lineWidth = 1; g.beginPath();
+    for (let x = step; x < M.bedW; x += step) { const [a, b] = T({ x, y: 0 }), [, d] = T({ x, y: M.bedH }); g.moveTo(Math.round(a) + .5, b); g.lineTo(Math.round(a) + .5, d); }
+    for (let y = step; y < M.bedH; y += step) { const [a, b] = T({ x: 0, y }), [c] = T({ x: M.bedW, y }); g.moveTo(a, Math.round(b) + .5); g.lineTo(c, Math.round(b) + .5); }
+    g.stroke();
+  }
+  // out of the pen's reach: hatched
+  if (!C.hatch) C.hatch = g.createPattern(C.hatchCanvas, "repeat");
+  g.fillStyle = C.hatch;
+  const r = M.reach, un = [];
+  if (r.x1 < M.bedW) un.push(rect(r.x1, 0, M.bedW, M.bedH));
+  if (r.y1 < M.bedH) un.push(rect(0, r.y1, Math.min(r.x1, M.bedW), M.bedH));
+  if (r.x0 > 0) un.push(rect(0, 0, r.x0, M.bedH));
+  if (r.y0 > 0) un.push(rect(0, 0, M.bedW, r.y0));
+  for (const u of un) g.fillRect(...u);
+  g.font = "600 11px 'JetBrains Mono', monospace"; g.textAlign = "center";
+  if (r.y1 < M.bedH && (M.bedH - r.y1) * k > 18) { const [x, y] = T({ x: M.bedW / 2, y: (r.y1 + M.bedH) / 2 }); g.fillStyle = C.warn; g.fillText(`PEN CAN'T REACH · BACK ${+(M.bedH - r.y1).toFixed(1)} MM`, x, y + 4); }
+  g.textAlign = "left";
+  g.strokeStyle = C.gridMajor; g.lineWidth = 1; g.strokeRect(...rect(0, 0, M.bedW, M.bedH));
+  g.strokeStyle = C.accent; g.globalAlpha = 0.75; g.setLineDash([6, 4]); g.strokeRect(...rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1)); g.setLineDash([]); g.globalAlpha = 1;
+  const [cx, cy] = T(M.centre); g.strokeStyle = C.accent2; g.globalAlpha = 0.7; g.beginPath(); g.moveTo(cx - 6, cy); g.lineTo(cx + 6, cy); g.moveTo(cx, cy - 6); g.lineTo(cx, cy + 6); g.stroke(); g.globalAlpha = 1;
+  g.fillStyle = C.mute; g.globalAlpha = 0.7; g.font = "10px 'JetBrains Mono', monospace"; g.fillText("FRONT OF PRINTER", ox + 6, oy - 6); g.globalAlpha = 1;
+  drawRulers(g, M, W, H, ox, oy, k, C);
+  const P = pen(), lw = $("trueW").checked ? Math.max(0.6, P.penW * k) : 1;
   if (drag && drag.h) {        // live drag: outlines of the moving items only; everything recomputes on release
-    for (const part of result.parts) if (!sel.has(part.it.id)) strokePath(g, T, part.strokes, itemColour(part.it), Math.max(0.6, P.penW * k));
+    for (const part of result.parts) if (!sel.has(part.it.id)) strokePath(g, T, part.strokes, shownColour(itemColour(part.it)), lw);
     g.lineWidth = 1;
-    for (const it of selItems()) { g.strokeStyle = itemColour(it); g.beginPath();
+    for (const it of selItems()) { g.strokeStyle = shownColour(itemColour(it)); g.beginPath();
       const sh = placeShapes(it, baseOf(it)).shapes, lim = 20000; let n = 0;
       for (const s of sh) for (const rr of s.rings) { if (n > lim) break; n += rr.pts.length; g.moveTo(...T(rr.pts[0])); for (const p of rr.pts.slice(1)) g.lineTo(...T(p)); if (rr.closed) g.closePath(); }
       g.stroke(); }
-    drawBox(g, T); return;
+    drawBox(g, T); floatUI(null); return;
   }
+  const simOn = sim.t < 1 && result.strokes.length;
   if ($("showTravel").checked && result.strokes.length) {
-    g.strokeStyle = "rgba(240,120,120,.6)"; g.lineWidth = 0.8; g.beginPath();
+    g.strokeStyle = C.warn; g.globalAlpha = 0.55; g.lineWidth = 0.8; g.beginPath();
     let p = { x: M.centre.x - M.offX, y: M.centre.y - M.offY };
-    for (const s of result.strokes) { g.moveTo(...T(p)); g.lineTo(...T(s.pts[0])); p = s.pts.at(-1); }
-    g.stroke();
+    const nT = simOn ? simIndex().i + 1 : result.strokes.length;
+    for (const s of result.strokes.slice(0, nT)) { g.moveTo(...T(p)); g.lineTo(...T(s.pts[0])); p = s.pts.at(-1); }
+    g.stroke(); g.globalAlpha = 1;
   }
-  for (const part of result.parts) strokePath(g, T, part.strokes, itemColour(part.it), Math.max(0.6, P.penW * k));
-  if (sel.size) drawBox(g, T);
+  if (!simOn) for (const part of result.parts) strokePath(g, T, part.strokes, shownColour(itemColour(part.it)), lw);
+  else drawSim(g, T, lw, C);
+  if (sel.size && !simOn) drawBox(g, T);
+  floatUI(sel.size && !simOn ? T : null);
+}
+function drawRulers(g, M, W, H, ox, oy, k, C) {
+  const bx0 = ox, bx1 = ox + M.bedW * k, by0 = oy - M.bedH * k, by1 = oy;
+  const top = Math.min(Math.max(by0 - RUL, 56), H - 40 - RUL), left = Math.min(Math.max(bx0 - RUL, 0), W - RUL);
+  const minor = [1, 2, 5, 10, 20].find(s => s * k >= 5) || 50, label = [5, 10, 20, 50, 100].find(s => s * k >= 34) || 200;
+  const vx0 = Math.max(bx0, left + RUL), vx1 = Math.min(bx1, W), vy0 = Math.max(by0, top + RUL), vy1 = Math.min(by1, H);
+  g.fillStyle = C.panel; g.globalAlpha = 0.92;
+  if (vx1 > vx0) g.fillRect(vx0, top, vx1 - vx0, RUL);
+  if (vy1 > vy0) g.fillRect(left, vy0, RUL, vy1 - vy0);
+  g.globalAlpha = 1;
+  g.strokeStyle = C.mute; g.fillStyle = C.mute; g.lineWidth = 1; g.font = "9px 'JetBrains Mono', monospace";
+  g.beginPath();
+  for (let mm = 0; mm <= M.bedW + 1e-6; mm += minor) {
+    const x = Math.round(ox + mm * k) + .5; if (x < vx0 - 1 || x > vx1 + 1) continue;
+    const L = mm % label === 0 ? 9 : mm % (minor * 5) === 0 || mm % 10 === 0 ? 6 : 3;
+    g.moveTo(x, top + RUL); g.lineTo(x, top + RUL - L);
+  }
+  for (let mm = 0; mm <= M.bedH + 1e-6; mm += minor) {
+    const y = Math.round(oy - mm * k) + .5; if (y < vy0 - 1 || y > vy1 + 1) continue;
+    const L = mm % label === 0 ? 9 : mm % (minor * 5) === 0 || mm % 10 === 0 ? 6 : 3;
+    g.moveTo(left + RUL, y); g.lineTo(left + RUL - L, y);
+  }
+  g.globalAlpha = 0.8; g.stroke(); g.globalAlpha = 1;
+  for (let mm = 0; mm <= M.bedW + 1e-6; mm += label) { const x = ox + mm * k; if (x < vx0 - 1 || x > vx1 - 8) continue; g.fillText(String(mm), x + 2, top + 9); }
+  for (let mm = label; mm <= M.bedH + 1e-6; mm += label) { const y = oy - mm * k; if (y < vy0 + 6 || y > vy1) continue; g.fillText(String(mm), left + 1, y - 2); }
+  g.strokeStyle = C.line; g.beginPath(); g.moveTo(vx0, top + RUL + .5); g.lineTo(vx1, top + RUL + .5); g.moveTo(left + RUL + .5, vy0); g.lineTo(left + RUL + .5, vy1); g.stroke();
 }
 function strokePath(g, T, strokes, col, lw) {
   g.strokeStyle = col; g.lineWidth = lw; g.lineJoin = "round"; g.lineCap = "round";
@@ -3115,22 +3407,115 @@ function strokePath(g, T, strokes, col, lw) {
   for (const s of strokes) { g.moveTo(...T(s.pts[0])); if (s.pts.length === 2 && s.pts[0].x === s.pts[1].x && s.pts[0].y === s.pts[1].y) { const [a, b] = T(s.pts[0]); g.lineTo(a + 0.01, b); } else for (let i = 1; i < s.pts.length; i++) g.lineTo(...T(s.pts[i])); }
   g.stroke();
 }
+
+// ---------- plot simulation ----------
+// a timeline over the strokes in plot order, timed like the stats (draw at pen speed, travel at 100 mm/s, lift + dwell per stroke)
+function simPrepare(M) {
+  const P = pen(), S = result.strokes, cum = new Float64Array(S.length + 1), lenOf = new Float64Array(S.length);
+  let pos = { x: M.centre.x - M.offX, y: M.centre.y - M.offY }, t = 0;
+  const per = 2 * (P.zUp - P.zDraw) / P.lift + P.dwell;
+  for (let i = 0; i < S.length; i++) {
+    const s = S[i]; let L = 0;
+    for (let j = 1; j < s.pts.length; j++) L += Math.hypot(s.pts[j].x - s.pts[j - 1].x, s.pts[j].y - s.pts[j - 1].y);
+    lenOf[i] = L;
+    t += Math.hypot(s.pts[0].x - pos.x, s.pts[0].y - pos.y) / 100 + per + L / P.speed;
+    cum[i + 1] = t; pos = s.pts.at(-1);
+  }
+  const cols = []; for (const part of result.parts) for (let i = 0; i < part.strokes.length; i++) cols.push(part.it);
+  Object.assign(sim, { cum, lenOf, total: t, cols, speed: P.speed });
+}
+function simIndex() {
+  const tt = sim.t * sim.total, c = sim.cum; let lo = 0, hi = c.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= tt) lo = m; else hi = m; }
+  const i = Math.min(lo, result.strokes.length - 1), drawT = sim.lenOf[i] / sim.speed, into = tt - (c[i + 1] - drawT);
+  return { i, f: drawT > 0 ? Math.max(0, Math.min(1, into / drawT)) : (tt >= c[i + 1] ? 1 : 0) };
+}
+function drawSim(g, T, lw, C) {
+  const S = result.strokes, { i, f } = simIndex();
+  g.globalAlpha = C.dark ? 0.13 : 0.12;
+  for (const part of result.parts) strokePath(g, T, part.strokes, shownColour(itemColour(part.it)), lw);
+  g.globalAlpha = 1;
+  let run = [], runCol = null;
+  const flush = () => { if (run.length) strokePath(g, T, run, runCol, lw); run = []; };
+  for (let j = 0; j < i; j++) { const col = shownColour(itemColour(sim.cols[j])); if (col !== runCol) { flush(); runCol = col; } run.push(S[j]); }
+  flush();
+  // the stroke being drawn, up to the pen
+  const s = S[i], want = f * sim.lenOf[i], pts = [s.pts[0]]; let acc = 0, tip = s.pts[0];
+  for (let j = 1; j < s.pts.length && f > 0; j++) {
+    const a = s.pts[j - 1], b = s.pts[j], d = Math.hypot(b.x - a.x, b.y - a.y);
+    if (acc + d >= want) { const u = d ? (want - acc) / d : 1; tip = { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u }; pts.push(tip); break; }
+    acc += d; pts.push(b); tip = b;
+  }
+  if (pts.length > 1) strokePath(g, T, [{ pts }], shownColour(itemColour(sim.cols[i])), lw);
+  const [x, y] = T(f > 0 ? tip : s.pts[0]);
+  g.fillStyle = C.accent; g.shadowColor = C.accent; g.shadowBlur = 12; g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill(); g.shadowBlur = 0;
+}
+const fmtT = sec => { sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60, p = n => String(n).padStart(2, "0"); return h ? `${h}:${p(m)}:${p(s)}` : `${m}:${p(s)}`; };
+const PLAY_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 1.5v9l7.5-4.5z" fill="currentColor"/></svg>', PAUSE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1.5h2.5v9H2.5zM7 1.5h2.5v9H7z" fill="currentColor"/></svg>';
+function simUI() {
+  const has = result.strokes.length > 0;
+  $("simPlay").disabled = $("simRange").disabled = !has;
+  $("simPlay").innerHTML = sim.playing ? PAUSE_ICON : PLAY_ICON;
+  $("simPlay").dataset.tip = sim.playing ? "Pause" : "Play the plot";
+  $("simPlay").setAttribute("aria-label", sim.playing ? "Pause" : "Play the plot");
+  $("simRange").value = Math.round(sim.t * 1000);
+  $("simTime").textContent = has ? `${fmtT(sim.t * sim.total)} / ${fmtT(sim.total)}` : "–";
+}
+function simStop() { sim.playing = false; cancelAnimationFrame(sim.raf); simUI(); }
+function simPlay() {
+  if (!result.strokes.length) return;
+  if (sim.playing) return simStop();
+  if (sim.t >= 1) sim.t = 0;
+  sim.playing = true;
+  const dur = Math.min(40, Math.max(8, sim.total / 120)) * 1000;   // a whole plot plays in 8-40 s
+  let last = performance.now();
+  const step = now => {
+    if (!sim.playing) return;
+    sim.t = Math.min(1, sim.t + (now - last) / dur); last = now;
+    draw(machine()); simUI();
+    if (sim.t >= 1) { sim.playing = false; simUI(); return; }
+    sim.raf = requestAnimationFrame(step);
+  };
+  simUI(); sim.raf = requestAnimationFrame(step);
+}
+$("simPlay").onclick = simPlay;
+$("simRange").addEventListener("input", () => { if (sim.playing) { sim.playing = false; cancelAnimationFrame(sim.raf); } sim.t = +$("simRange").value / 1000; simUI(); draw(machine()); });
+$("trueW").addEventListener("input", () => draw(machine()));
+
 const HANDLES = { nw: [0, 1], n: [.5, 1], ne: [1, 1], e: [1, .5], se: [1, 0], s: [.5, 0], sw: [0, 0], w: [0, .5] };
 function handlePos(B, id) { const [u, v] = HANDLES[id]; return { x: B.x0 + u * B.w, y: B.y0 + v * B.h }; }
 function selBox() { const L = selItems(); return L.length ? unionBox(L) : null; }
 function drawBox(g, T) {
   const L = selItems(); if (!L.length) return;
+  const C = TC();
   g.lineWidth = 1;
-  if (L.length > 1) for (const it of L) { const b = itemBox(it), [a, bb] = T({ x: b.x0, y: b.y1 }), [c, d] = T({ x: b.x1, y: b.y0 }); g.strokeStyle = "rgba(44,75,214,.35)"; g.setLineDash([2, 3]); g.strokeRect(a, bb, c - a, d - bb); }
+  if (L.length > 1) for (const it of L) { const b = itemBox(it), [a, bb] = T({ x: b.x0, y: b.y1 }), [c, d] = T({ x: b.x1, y: b.y0 }); g.strokeStyle = C.accent; g.globalAlpha = 0.4; g.setLineDash([2, 3]); g.strokeRect(a, bb, c - a, d - bb); g.globalAlpha = 1; }
   const B = selBox(), [a, b] = T({ x: B.x0, y: B.y1 }), [c, d] = T({ x: B.x1, y: B.y0 });
-  g.strokeStyle = "#2c4bd6"; g.setLineDash([4, 3]); g.strokeRect(a, b, c - a, d - b); g.setLineDash([]);
+  g.strokeStyle = C.accent; g.setLineDash([4, 3]); g.strokeRect(a, b, c - a, d - b); g.setLineDash([]);
   if (L.some(it => it.locked)) return;
-  g.fillStyle = "#fff";
+  g.fillStyle = C.bed;
   for (const id in HANDLES) { const [x, y] = T(handlePos(B, id)); g.fillRect(x - 5, y - 5, 10, 10); g.strokeRect(x - 5, y - 5, 10, 10); }
+}
+// floating toolbar above the selection
+function floatUI(T) {
+  const fb = $("floatBar");
+  if (!T || !sel.size) { fb.hidden = true; return; }
+  const B = selBox(), [a, b] = T({ x: B.x0, y: B.y1 }), [c, d] = T({ x: B.x1, y: B.y0 });
+  const st = $("cv"), W = st.clientWidth, H = st.clientHeight;
+  if (c < 0 || a > W || d < 0 || b > H) { fb.hidden = true; return; }
+  fb.hidden = false;
+  const fw = fb.offsetWidth, fh = fb.offsetHeight;
+  let top = b - fh - 12; if (top < 60) top = Math.min(d + 12, H - fh - 46);
+  fb.style.left = Math.max(8, Math.min(W - fw - 8, (a + c) / 2 - fw / 2)) + "px";
+  fb.style.top = Math.max(60, top) + "px";
+  const locked = selItems().some(i => i.locked);
+  for (const btn of fb.querySelectorAll("button")) btn.disabled = locked;
 }
 
 // ---------- item list ----------
 const ICON = { svg: "◇", image: "▦", text: "T", gen: "✺", stl: "⬡" };
+const EYE_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" stroke="currentColor" stroke-width="1.3" fill="none"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>';
+const LOCK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="7" rx="1.5" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M5.5 7V5a2.5 2.5 0 015 0" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>';
 let dragRow = null;
 function renderList() {
   const el = $("itemList"); el.innerHTML = "";
@@ -3150,6 +3535,9 @@ function renderList() {
   $("grpBtn").disabled = sel.size < 2; $("ungrpBtn").disabled = !selItems().some(i => i.group != null);
   $("dupBtn").disabled = $("delBtn").disabled = !sel.size;
   for (const b of document.querySelectorAll("#alignBar button")) b.disabled = !sel.size;
+  $("itemCount").textContent = items.length || "";
+  $("emptyPane").hidden = items.length > 0;
+  $("docName").textContent = items.some(i => i.visible) ? baseName() : "";
 }
 const groupNames = new Map();
 function groupName(g, mem) { return groupNames.get(g) || `Group (${mem.length})`; }
@@ -3160,14 +3548,14 @@ function mkRow(o) {
   row.draggable = true;
   if (isG) row.dataset.grp = o.grp; else row.dataset.id = it.id;
   const sw = document.createElement("button"); sw.className = "swb"; sw.title = "Preview colour";
-  if (isG) { sw.style.visibility = "hidden"; } else { sw.style.background = itemColour(it); sw.onclick = e => { e.stopPropagation(); openPicker(it, sw); }; }
+  if (isG) { sw.style.visibility = "hidden"; } else { sw.style.background = shownColour(itemColour(it)); sw.onclick = e => { e.stopPropagation(); openPicker(it, sw); }; }
   const ic = document.createElement("span"); ic.className = "ic"; ic.textContent = isG ? "▾" : ICON[it.type] || "•";
   if (!isG && effMode(it) === "image:stipple") ic.textContent = "⁘";
   const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = isG ? o.name : it.name; nm.title = (isG ? o.name : it.name) + " (double-click to rename)";
   nm.ondblclick = e => { e.stopPropagation(); rename(nm, isG ? o.grp : null, it); };
-  const eye = document.createElement("button"); eye.className = "tg" + ((isG ? o.visible : it.visible) ? "" : " off"); eye.textContent = "👁"; eye.title = "Show / hide (hidden items are not plotted)";
+  const eye = document.createElement("button"); eye.className = "tg" + ((isG ? o.visible : it.visible) ? "" : " off"); eye.innerHTML = EYE_SVG; eye.setAttribute("aria-label", "Show or hide"); eye.title = "Show / hide (hidden items are not plotted)";
   eye.onclick = e => { e.stopPropagation(); const L = isG ? items.filter(x => x.group === o.grp) : [it], v = !L.every(x => x.visible); for (const x of L) x.visible = v; renderList(); update(false); };
-  const lk = document.createElement("button"); lk.className = "tg" + ((isG ? o.locked : it.locked) ? "" : " off"); lk.textContent = "🔒"; lk.title = "Lock (can't be moved or picked on the preview)";
+  const lk = document.createElement("button"); lk.className = "tg" + ((isG ? o.locked : it.locked) ? "" : " off"); lk.innerHTML = LOCK_SVG; lk.setAttribute("aria-label", "Lock"); lk.title = "Lock (can't be moved or picked on the preview)";
   lk.onclick = e => { e.stopPropagation(); const L = isG ? items.filter(x => x.group === o.grp) : [it], v = !L.every(x => x.locked); for (const x of L) x.locked = v; renderList(); update(false); };
   row.append(sw, ic, nm, eye, lk);
   row.onclick = e => {
@@ -3258,7 +3646,8 @@ function refreshLabels() {
   L("m3yaw", v => v + "°"); L("m3pitch", v => v + "°"); L("m3roll", v => v + "°"); L("m3persp", v => v ? v + "%" : "flat");
 }
 // show the sections that fit the selected item
-function sectionUI() {
+function sectionUI() { sectionUI0(); panelUI(); }
+function sectionUI0() {
   const it = single(), one = !!it, any = sel.size > 0;
   const mode = it ? effMode(it) : "";
   $("posSec").hidden = !any;
@@ -3379,7 +3768,12 @@ $("fontDel").onclick = async () => { const it = single(); if (!it || it.set.font
   for (const x of items) if (x.type === "text" && x.set.font === "u:" + n) x.set.font = "h:futural"; fillFonts(it.set.font); update(false); };
 
 // ---------- pattern generators ----------
-for (const [k, T] of Object.entries(Gen.TYPES)) { $("addGen").add(new Option(T.name, k)); $("gType").add(new Option(T.name, k)); }
+for (const [k, T] of Object.entries(Gen.TYPES)) {
+  $("gType").add(new Option(T.name, k));
+  const b = document.createElement("button"); b.textContent = T.name; b.dataset.gen = k;
+  b.onclick = () => { closeMenus(); const it = newItem("gen", T.name); it.set.gType = k; addItem(it); };
+  $("genMenu").appendChild(b);
+}
 function renderGenParams(it) {
   const T = Gen.TYPES[it.set.gType], box = $("genParams"); box.innerHTML = "";
   let row = null;
@@ -3397,7 +3791,6 @@ function renderGenParams(it) {
     b.onclick = () => { it.set.gp.seed = 1 + Math.floor(Math.random() * 9999); renderGenParams(it); update(true); }; box.appendChild(b); }
 }
 $("gType").onchange = () => { const it = single(); if (!it || it.type !== "gen") return; it.set.gType = $("gType").value; it.set.gp = {}; it.name = Gen.TYPES[it.set.gType].name; renderGenParams(it); renderList(); update(true); centreNew(it); };
-$("addGen").onchange = () => { const t = $("addGen").value; $("addGen").value = ""; if (!t) return; const it = newItem("gen", Gen.TYPES[t].name); it.set.gType = t; addItem(it); };
 $("addText").onclick = () => { const it = newItem("text", textName("Hello")); it.set.tsize = 10; addItem(it); setTimeout(() => { $("txt").focus(); $("txt").select(); }, 50); };
 
 // ---------- adding items ----------
@@ -3558,8 +3951,9 @@ function exportUI() {
   const M = machine();
   $("expWarn").textContent = M.bedW !== 180 || M.bedH !== 180 ? "The built-in template is A1 mini start and end code (180 × 180 bed). Another printer needs its own template: check the file before sending." : "";
   $("exportBtn").disabled = !result.strokes.length || !!window.__exportBlocked;
-  if (!items.length) $("expNote").textContent = "Load a drawing to export.";
-  else if (window.__exportBlocked && result.strokes.length) $("expNote").textContent = "Move or shrink the drawing into the plotting area to export.";
+  $("exportBtn").dataset.tip = !items.length ? "Load a drawing to export" : window.__exportBlocked ? "Part of the drawing is outside the plotting area" : "Build the file for Bambu Studio";
+  $("exportBtn").dataset.tipPos = "below";
+  if (window.__exportBlocked && result.strokes.length) $("expNote").textContent = "Move or shrink the drawing into the plotting area to export.";
 }
 function baseName() {
   const vis = items.filter(i => i.visible);
@@ -3592,17 +3986,17 @@ function exportOptions() {
 $("exportBtn").onclick = async () => {
   clearTimeout(pending); compute();
   if (!result.strokes.length || window.__exportBlocked) return;
-  const btn = $("exportBtn"); btn.disabled = true; btn.textContent = "Building…";
+  const btn = $("exportBtn"); btn.disabled = true; $("exportLab").textContent = "Building…";
   $("expWarn").textContent = "";
   try {
     const opts = exportOptions(), fname = opts.plates[0].name + ".gcode.3mf";
     const { blob, plates } = await Export.build(opts, thumbPng);
     download(blob, fname);
     const s = plates[0].stats;
-    btn.textContent = "Export .gcode.3mf"; exportUI();
+    $("exportLab").textContent = "Export .gcode.3mf"; exportUI();
     $("expNote").textContent = `Saved ${fname} (${(blob.size / 1024).toFixed(0)} KB): ${s.lifts.toLocaleString()} pen lifts, about ${Math.max(1, Math.round(s.tTotal / 60))} min including homing.`;
   } catch (e) {
-    btn.textContent = "Export .gcode.3mf"; exportUI();
+    $("exportLab").textContent = "Export .gcode.3mf"; exportUI();
     $("expWarn").textContent = "Export failed: " + e.message;
   }
 };
@@ -3676,7 +4070,11 @@ function hitHandle(e) {
 const CURSOR = { move: "move", nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
 cv.addEventListener("pointerdown", e => {
   const a = document.activeElement; if (a && a !== document.body) a.blur();
-  closePicker();
+  closePicker(); closeMenus();
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size === 2) { startPinch(); return; }
+  if (touches.size > 2) return;
+  if (tool === "pan" || spaceDown || e.button === 1) { cv.setPointerCapture(e.pointerId); panDrag = { x: e.clientX, y: e.clientY, px: view.px, py: view.py }; cv.style.cursor = "grabbing"; return; }
   const p = toBed(e);
   let h = hitHandle(e);
   if (!h) {
@@ -3691,6 +4089,11 @@ cv.addEventListener("pointerdown", e => {
   drag = { h, p0: p, v0: new Map(selItems().map(it => [it.id, { ...it.view }])), B0: selBox(), moved: false };
 });
 cv.addEventListener("pointermove", e => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  cursorUI(e);
+  if (pinch) { movePinch(); return; }
+  if (panDrag) { view.px = panDrag.px + e.clientX - panDrag.x; view.py = panDrag.py + e.clientY - panDrag.y; draw(machine()); return; }
+  if (tool === "pan" || spaceDown) { cv.style.cursor = "grab"; if (!drag) return; }
   if (!drag) { const h = hitHandle(e) || (itemAt(toBed(e)) ? "move" : null); cv.style.cursor = h ? CURSOR[h] : "default"; return; }
   const p = toBed(e), { h, p0, v0, B0 } = drag;
   if (Math.hypot(p.x - p0.x, p.y - p0.y) > 0.01) drag.moved = true;
@@ -3714,12 +4117,18 @@ cv.addEventListener("pointermove", e => {
   }
   syncPosFields(); draw(machine());
 });
-const endDrag = () => { if (!drag) return; const moved = drag.moved; drag = null; if (moved) update(true); else draw(machine()); };
+const endDrag = e => {
+  if (e && e.pointerId != null) touches.delete(e.pointerId);
+  if (pinch) { if (touches.size < 2) pinch = null; return; }
+  if (panDrag) { panDrag = null; cv.style.cursor = tool === "pan" || spaceDown ? "grab" : "default"; return; }
+  if (!drag) return; const moved = drag.moved; drag = null; if (moved) update(true); else draw(machine()); };
 cv.addEventListener("pointerup", endDrag);
 cv.addEventListener("pointercancel", endDrag);
+cv.addEventListener("pointerleave", () => { $("cursorXY").textContent = ""; });
 
 // ---------- global settings ----------
 $("preset").onchange = () => { applyPreset(); update(false); };
+$("penW").addEventListener("input", penUI);
 for (const id of ["penW", "speed", "accel", "dwell", "lift", "tipX", "tipY", "bedW", "bedH", "offX", "offY", "margin", "clear", "showTravel"]) $(id).addEventListener("input", () => update(false));
 for (const id of ["placement"]) $(id).addEventListener("input", () => { $("expNote").textContent = ""; exportUI(); });
 const GLOBAL_IDS = [...document.querySelectorAll("#penSec input, #penSec select, #machSec input, #machSec select, #expSec input, #expSec select")];
@@ -3768,8 +4177,19 @@ $("redoBtn").onclick = redo;
 
 // ---------- keyboard ----------
 document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && anyMenuOpen()) { closeMenus(); return; }
   if (isField(e.target)) return;
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (e.key === " " && !spaceDown) { e.preventDefault(); spaceDown = true; cv.style.cursor = "grab"; return; }
+  if (mod && k === "o") { e.preventDefault(); $("fileIn").click(); return; }
+  if (!mod && !e.altKey) {
+    if (k === "v") return setTool("sel");
+    if (k === "h") return setTool("pan");
+    if (k === "t") { e.preventDefault(); return $("addText").click(); }
+    if (k === "+" || k === "=") return zoomBy(1.25);
+    if (k === "-" || k === "_") return zoomBy(0.8);
+    if (k === "0") return zoomFit();
+  }
   if ((e.key === "Delete" || e.key === "Backspace") && sel.size && !mod) { e.preventDefault(); deleteSel(); }
   else if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
   else if (mod && ((k === "z" && e.shiftKey) || k === "y")) { e.preventDefault(); redo(); }
@@ -3783,6 +4203,127 @@ document.addEventListener("keydown", e => {
     update(true);
   }
 });
+
+// ---------- view: tools, zoom, pan, pinch, cursor readout ----------
+let tool = "sel", spaceDown = false, panDrag = null, pinch = null;
+const touches = new Map();
+function setTool(t) { tool = t; $("toolSel").classList.toggle("on", t === "sel"); $("toolPan").classList.toggle("on", t === "pan"); cv.style.cursor = t === "pan" ? "grab" : "default"; }
+$("toolSel").onclick = () => setTool("sel");
+$("toolPan").onclick = () => setTool("pan");
+document.addEventListener("keyup", e => { if (e.key === " ") { spaceDown = false; if (!panDrag) cv.style.cursor = tool === "pan" ? "grab" : "default"; } });
+function zoomUI() { $("zoomLab").textContent = Math.round(view.z * 100) + "%"; }
+function zoomAt(sx, sy, f) {
+  const M = machine(), W = cv.clientWidth, H = cv.clientHeight, L0 = layout(M, W, H);
+  const p = { x: (sx - L0.ox) / L0.k, y: (L0.oy - sy) / L0.k };
+  view.z = Math.max(0.5, Math.min(25, view.z * f));
+  const L1 = layout(M, W, H);
+  view.px += sx - (L1.ox + p.x * L1.k); view.py += sy - (L1.oy - p.y * L1.k);
+  zoomUI(); draw(M);
+}
+function zoomBy(f) { zoomAt(cv.clientWidth / 2, cv.clientHeight / 2, f); }
+function zoomFit() { view = { z: 1, px: 0, py: 0 }; zoomUI(); draw(machine()); }
+$("zIn").onclick = () => zoomBy(1.25);
+$("zOut").onclick = () => zoomBy(0.8);
+$("zFit").onclick = zoomFit;
+$("zoomLab").onclick = zoomFit; $("zoomLab").style.cursor = "pointer"; $("zoomLab").title = "Show the whole bed";
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
+  const mouseWheel = e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY));
+  if (e.ctrlKey || mouseWheel) zoomAt(sx, sy, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+  else { view.px -= e.deltaX; view.py -= e.deltaY; draw(machine()); }
+}, { passive: false });
+function pinchState() { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
+function startPinch() {
+  if (drag) { for (const it of selItems()) { const v = drag.v0.get(it.id); if (v) Object.assign(it.view, v); } drag = null; }
+  panDrag = null; pinch = { ...pinchState(), z: view.z };
+}
+function movePinch() {
+  const s = pinchState(), r = cv.getBoundingClientRect();
+  if (pinch.d > 0) zoomAt(s.x - r.left, s.y - r.top, (pinch.z * s.d / pinch.d) / view.z);
+  view.px += s.x - pinch.x; view.py += s.y - pinch.y; pinch.x = s.x; pinch.y = s.y;
+  draw(machine());
+}
+function cursorUI(e) {
+  if (!vp) return;
+  const p = toBed(e), M = machine();
+  $("cursorXY").textContent = p.x >= 0 && p.y >= 0 && p.x <= M.bedW && p.y <= M.bedH ? `X ${p.x.toFixed(1).padStart(5, " ")}  Y ${p.y.toFixed(1).padStart(5, " ")}` : "";
+}
+
+// ---------- side panel: tabs, fill tiles ----------
+let activeTab = "posSec";
+const typeLabel = it => it.type === "svg" ? "SVG" : it.type === "image" ? (it.set.imgMode === "stipple" ? "Image · stipple" : "Image · traced") : it.type === "text" ? "Text" :
+  it.type === "gen" ? "Pattern · " + (Gen.TYPES[it.set.gType] || { name: "" }).name : it.type === "stl" ? "3D model" : "";
+function panelUI() {
+  const any = sel.size > 0, it = single();
+  $("selPanel").hidden = !any;
+  if (!any) return;
+  const L = selItems(), groups = new Set(L.map(x => x.group));
+  $("selName").textContent = it ? it.name : groups.size === 1 && L[0].group != null ? groupName(L[0].group, L) : `${L.length} items`;
+  $("selType").textContent = it ? typeLabel(it) : groups.size === 1 && L[0].group != null ? `group of ${L.length}` : "selection";
+  const show = it ? activeTab : "posSec";
+  for (const b of document.querySelectorAll(".tabs button")) { b.disabled = b.dataset.pane !== "posSec" && !it; b.setAttribute("aria-selected", String(b.dataset.pane === show)); }
+  $("posPane").hidden = show !== "posSec"; $("paneDraw").hidden = show !== "paneDraw"; $("paneHalo").hidden = show !== "paneHalo";
+  if (it) for (const b of document.querySelectorAll("#fillTiles button")) b.setAttribute("aria-pressed", String(b.dataset.v === it.set.pattern));
+}
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => { activeTab = b.dataset.pane; panelUI(); };
+for (const b of document.querySelectorAll("#fillTiles button")) b.onclick = () => {
+  if (!single()) return;
+  $("pattern").value = b.dataset.v; $("pattern").dispatchEvent(new Event("input"));
+};
+
+// ---------- menus, pen popover, machine dialog, theme, side drawer ----------
+const MENUS = ["addMenu", "genMenu", "alignPop", "penPop"];
+const anyMenuOpen = () => MENUS.some(id => !$(id).hidden) || !!$("pop");
+function closeMenus(keep = []) { for (const id of MENUS) if (!keep.includes(id)) $(id).hidden = true; for (const b of ["addBtn", "mGen", "penBtn", "alignToggle"]) $(b).classList.remove("open"); }
+function openMenu(id, anchor, where, keep = []) {
+  const m = $(id);
+  if (!m.hidden) { closeMenus(keep); return; }
+  closeMenus(keep); closePicker();
+  m.hidden = false; anchor.classList.add("open");
+  const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+  let x = r.left, y = r.bottom + 6;
+  if (where === "right") { x = r.right + 8; y = r.top - 6; }
+  if (where === "alignRight") { x = r.right - mw; }
+  if (where === "above") { x = r.left + r.width / 2 - mw / 2; y = r.top - mh - 8; if (y < 60) y = r.bottom + 8; }
+  m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, x)) + "px";
+  m.style.top = Math.max(8, Math.min(innerHeight - mh - 8, y)) + "px";
+}
+document.addEventListener("pointerdown", e => {
+  if (!MENUS.some(id => !$(id).hidden)) return;
+  if (MENUS.some(id => $(id).contains(e.target)) || ["addBtn", "railGen", "penBtn", "alignToggle", "mGen"].some(id => $(id).contains(e.target))) return;
+  closeMenus();
+}, true);
+$("addBtn").onclick = () => openMenu("addMenu", $("addBtn"), "alignRight");
+$("railGen").onclick = () => openMenu("genMenu", $("railGen"), "right");
+$("mGen").onclick = () => openMenu("genMenu", $("mGen"), "right", ["addMenu"]);
+$("penBtn").onclick = () => openMenu("penPop", $("penBtn"), "below");
+$("alignToggle").onclick = () => { $("alignHint").textContent = units().length > 1 ? "Align the selected items to each other" : "Align to the plotting area"; openMenu("alignPop", $("alignToggle"), "above"); };
+for (const id of ["railOpen", "importBtn", "railStl"]) $(id).onclick = () => $("fileIn").click();
+$("mOpen").onclick = $("mStl").onclick = () => { closeMenus(); $("fileIn").click(); };
+$("mPaste").onclick = () => { closeMenus(); $("pasteBtn").click(); };
+$("mText").onclick = () => { closeMenus(); $("addText").click(); };
+const dlg = $("machDlg");
+$("machBtn").onclick = () => { closeMenus(); dlg.showModal(); };
+$("machClose").onclick = $("machDone").onclick = () => dlg.close();
+dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
+const SUN = '<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="3.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M9 1.5v2M9 14.5v2M1.5 9h2M14.5 9h2M3.7 3.7l1.4 1.4M12.9 12.9l1.4 1.4M3.7 14.3l1.4-1.4M12.9 5.1l1.4-1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const MOON = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M14.5 11.2A6.5 6.5 0 016.8 3.5a6.5 6.5 0 107.7 7.7z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/></svg>';
+function themeUI() {
+  const dark = document.documentElement.dataset.theme !== "light";
+  $("themeBtn").innerHTML = dark ? SUN : MOON;
+  $("themeBtn").dataset.tip = dark ? "Light theme" : "Dark theme";
+  $("themeBtn").setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+}
+$("themeBtn").onclick = () => {
+  const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("a1plotter-theme", t); } catch (e) {}
+  themeCache = null; themeUI(); renderList(); draw(machine());
+};
+$("sideBtn").onclick = () => document.body.classList.toggle("sideOpen");
+themeUI(); zoomUI(); simUI(); penUI();
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => draw(machine()));
 
 // ---------- start ----------
 const stageRO = new ResizeObserver(() => draw(machine()));

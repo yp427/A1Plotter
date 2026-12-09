@@ -7,7 +7,8 @@ const PRESETS = {
   broad:  { name: "Broad: Sharpie, Crayola, highlighter (untested)", penW: 2.0, speed: 20, accel: 1500, dwell: 0, lift: 30 },
 };
 for (const [k, p] of Object.entries(PRESETS)) $("preset").add(new Option(p.name, k));
-function applyPreset() { const p = PRESETS[$("preset").value]; for (const k of ["penW", "speed", "accel", "dwell", "lift", "tipX", "tipY"]) if (k in p) $(k).value = p[k]; }
+function applyPreset() { const p = PRESETS[$("preset").value]; for (const k of ["penW", "speed", "accel", "dwell", "lift", "tipX", "tipY"]) if (k in p) $(k).value = p[k]; penUI(); }
+function penUI() { const p = PRESETS[$("preset").value]; $("penName").textContent = p ? p.name.split(/[:(]/)[0].trim() : "Pen"; const w = parseFloat($("penW").value); $("penWLab").textContent = isFinite(w) ? w.toFixed(2) + " mm" : ""; }
 applyPreset();
 
 const Z_DRAW = 2.1, COMPRESS = 1.0;
@@ -334,6 +335,7 @@ function clipOut(strokes, halo) {
 // ---------- compute everything ----------
 let pending = null;
 function update(sync = true) {
+  penUI();
   if (sync) syncPosFields();
   sectionUI();
   $("expNote").textContent = "";
@@ -360,11 +362,12 @@ function compute() {
   result = { parts: per.map(p => ({ it: p.it, strokes: p.edge && p.edge.length ? [...p.strokes, ...p.edge] : p.strokes })) };
   result.strokes = result.parts.flatMap(p => p.strokes);
   notesUI();
-  stats(M); draw(M);
+  simStop(); sim.t = 1; simPrepare(M);
+  stats(M); draw(M); simUI();
 }
 function stats(M) {
   const S0 = result.strokes;
-  if (!S0.length) { for (const k of ["sSize", "sDraw", "sLifts", "sTime"]) $(k).textContent = "–"; $("sStatus").textContent = items.length ? "" : "No drawing loaded"; $("sStatus").className = "status"; window.__exportBlocked = true; exportUI(); return; }
+  if (!S0.length) { for (const k of ["sSize", "sDraw", "sLifts", "sTime"]) $(k).textContent = "–"; $("sStatus").textContent = ""; $("sStatus").className = "status"; window.__exportBlocked = true; exportUI(); return; }
   const P = pen(), S = Fill.stats(S0, P, { x: M.centre.x - M.offX, y: M.centre.y - M.offY });
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const s of S0) for (const p of s.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
@@ -374,55 +377,132 @@ function stats(M) {
   const m = Math.round(S.seconds / 60);
   $("sTime").textContent = S.seconds < 90 ? `${Math.round(S.seconds)} s` : m < 120 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
   const a = M.area, out = x0 < a.x0 - 1e-6 || y0 < a.y0 - 1e-6 || x1 > a.x1 + 1e-6 || y1 > a.y1 + 1e-6;
-  $("sStatus").textContent = out ? "Outside the plotting area: export blocked" : "Inside the plotting area";
+  $("sStatus").textContent = out ? "Outside area" : "Ready";
+  $("sStatus").dataset.tip = out ? "Part of the drawing is outside the plotting area: export blocked" : "Inside the plotting area";
   $("sStatus").className = "status " + (out ? "bad" : "ok");
   window.__exportBlocked = out;
   exportUI();
 }
 
 // ---------- preview ----------
+// theme colours for the canvas, read from the page's CSS variables
+let themeCache = null;
+function TC() {
+  const th = document.documentElement.dataset.theme || "dark";
+  if (themeCache && themeCache.th === th) return themeCache;
+  const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue("--" + n).trim();
+  const c = { th, dark: th !== "light" };
+  for (const n of ["bg", "panel", "panel2", "line", "line2", "text", "mute", "accent", "accent2", "warn", "bed", "grid", "gridMajor", "star", "star2", "ink", "unr1", "unr2", "glow"]) c[n] = v(n);
+  const pc = document.createElement("canvas"); pc.width = pc.height = 10;
+  const pg = pc.getContext("2d"); pg.fillStyle = c.unr1; pg.fillRect(0, 0, 10, 10);
+  pg.strokeStyle = c.unr2; pg.lineWidth = 2; pg.beginPath();
+  for (let i = -10; i <= 20; i += 5) { pg.moveTo(i, 10); pg.lineTo(i + 10, 0); }
+  pg.stroke(); c.hatchCanvas = pc; c.hatch = null;
+  return themeCache = c;
+}
+// preview colour of an item: on the dark theme, near-black ink shows as the theme's ink colour and dark colours are lifted
+function shownColour(hex) {
+  const c = TC(); if (!c.dark || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const [r, g, b] = hexRgb(hex), L = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (L < 0.2) return c.ink;
+  if (L < 0.5) { const m = x => Math.round(x + (255 - x) * 0.4); return `rgb(${m(r)},${m(g)},${m(b)})`; }
+  return hex;
+}
+const RUL = 22;                       // ruler band, px
+let view = { z: 1, px: 0, py: 0 };    // zoom and pan of the bed view
+function layout(M, W, H) {
+  const top = 64, bottom = 40, left = RUL + 18, right = 18;
+  const aw = Math.max(50, W - left - right), ah = Math.max(50, H - top - bottom - RUL);
+  const k0 = Math.min(aw / M.bedW, ah / M.bedH), k = k0 * view.z;
+  const ox = left + (aw - M.bedW * k) / 2 + view.px, oy = top + RUL + (ah + M.bedH * k) / 2 + view.py;
+  return { ox, oy, k, k0 };
+}
+const STARS = (() => { let s = 7; const r = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646; return Array.from({ length: 110 }, () => ({ x: r(), y: r(), z: r() < 0.25 ? 2.5 : r() < 0.6 ? 2 : 1.5, b: r() < 0.3 })); })();
+let sim = { t: 1, playing: false, raf: 0, cum: [], total: 0, cols: [] };
 function draw(M) {
   const cv = $("cv"), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
   cv.width = W * dpr; cv.height = H * dpr;
   const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  const pad = 24, k = Math.min((W - 2 * pad) / M.bedW, (H - 2 * pad) / M.bedH);
-  const ox = (W - M.bedW * k) / 2, oy = (H + M.bedH * k) / 2;
+  const C = TC();
+  const { ox, oy, k } = layout(M, W, H);
   const T = p => [ox + p.x * k, oy - p.y * k];
   vp = { ox, oy, k };
+  // stars
+  for (const st of STARS) { g.fillStyle = st.b ? C.star2 : C.star; g.fillRect(Math.round(st.x * W), Math.round(st.y * H), st.z, st.z); }
   const rect = (x0, y0, x1, y1) => { const [a, b] = T({ x: x0, y: y1 }), [c, d] = T({ x: x1, y: y0 }); return [a, b, c - a, d - b]; };
-  g.fillStyle = "#fff"; g.fillRect(...rect(0, 0, M.bedW, M.bedH));
-  g.fillStyle = "rgba(0,0,0,.07)";
-  const r = M.reach;
-  if (r.x1 < M.bedW) g.fillRect(...rect(r.x1, 0, M.bedW, M.bedH));
-  if (r.y1 < M.bedH) g.fillRect(...rect(0, r.y1, Math.min(r.x1, M.bedW), M.bedH));
-  if (r.x0 > 0) g.fillRect(...rect(0, 0, r.x0, M.bedH));
-  if (r.y0 > 0) g.fillRect(...rect(0, 0, M.bedW, r.y0));
-  g.strokeStyle = "#c9c6bf"; g.lineWidth = 1; g.strokeRect(...rect(0, 0, M.bedW, M.bedH));
-  g.strokeStyle = "rgba(0,0,0,.05)"; g.beginPath();
-  for (let x = 10; x < M.bedW; x += 10) { const [a, b] = T({ x, y: 0 }), [, d] = T({ x, y: M.bedH }); g.moveTo(a, b); g.lineTo(a, d); }
-  for (let y = 10; y < M.bedH; y += 10) { const [a, b] = T({ x: 0, y }), [c] = T({ x: M.bedW, y }); g.moveTo(a, b); g.lineTo(c, b); }
-  g.stroke();
-  g.strokeStyle = "#15803d"; g.setLineDash([5, 4]); g.strokeRect(...rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1)); g.setLineDash([]);
-  const [cx, cy] = T(M.centre); g.strokeStyle = "#9a978f"; g.beginPath(); g.moveTo(cx - 6, cy); g.lineTo(cx + 6, cy); g.moveTo(cx, cy - 6); g.lineTo(cx, cy + 6); g.stroke();
-  g.fillStyle = "#9a978f"; g.font = "11px sans-serif"; g.fillText("front of printer", ox + 4, oy + 14); g.fillText("back", ox + 4, oy - M.bedH * k - 6);
-  const P = pen();
+  g.fillStyle = C.bed; g.fillRect(...rect(0, 0, M.bedW, M.bedH));
+  // grid: 10 mm, stronger every 50 mm
+  for (const [step, col] of [[10, C.grid], [50, C.gridMajor]]) {
+    g.strokeStyle = col; g.lineWidth = 1; g.beginPath();
+    for (let x = step; x < M.bedW; x += step) { const [a, b] = T({ x, y: 0 }), [, d] = T({ x, y: M.bedH }); g.moveTo(Math.round(a) + .5, b); g.lineTo(Math.round(a) + .5, d); }
+    for (let y = step; y < M.bedH; y += step) { const [a, b] = T({ x: 0, y }), [c] = T({ x: M.bedW, y }); g.moveTo(a, Math.round(b) + .5); g.lineTo(c, Math.round(b) + .5); }
+    g.stroke();
+  }
+  // out of the pen's reach: hatched
+  if (!C.hatch) C.hatch = g.createPattern(C.hatchCanvas, "repeat");
+  g.fillStyle = C.hatch;
+  const r = M.reach, un = [];
+  if (r.x1 < M.bedW) un.push(rect(r.x1, 0, M.bedW, M.bedH));
+  if (r.y1 < M.bedH) un.push(rect(0, r.y1, Math.min(r.x1, M.bedW), M.bedH));
+  if (r.x0 > 0) un.push(rect(0, 0, r.x0, M.bedH));
+  if (r.y0 > 0) un.push(rect(0, 0, M.bedW, r.y0));
+  for (const u of un) g.fillRect(...u);
+  g.font = "600 11px 'JetBrains Mono', monospace"; g.textAlign = "center";
+  if (r.y1 < M.bedH && (M.bedH - r.y1) * k > 18) { const [x, y] = T({ x: M.bedW / 2, y: (r.y1 + M.bedH) / 2 }); g.fillStyle = C.warn; g.fillText(`PEN CAN'T REACH · BACK ${+(M.bedH - r.y1).toFixed(1)} MM`, x, y + 4); }
+  g.textAlign = "left";
+  g.strokeStyle = C.gridMajor; g.lineWidth = 1; g.strokeRect(...rect(0, 0, M.bedW, M.bedH));
+  g.strokeStyle = C.accent; g.globalAlpha = 0.75; g.setLineDash([6, 4]); g.strokeRect(...rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1)); g.setLineDash([]); g.globalAlpha = 1;
+  const [cx, cy] = T(M.centre); g.strokeStyle = C.accent2; g.globalAlpha = 0.7; g.beginPath(); g.moveTo(cx - 6, cy); g.lineTo(cx + 6, cy); g.moveTo(cx, cy - 6); g.lineTo(cx, cy + 6); g.stroke(); g.globalAlpha = 1;
+  g.fillStyle = C.mute; g.globalAlpha = 0.7; g.font = "10px 'JetBrains Mono', monospace"; g.fillText("FRONT OF PRINTER", ox + 6, oy - 6); g.globalAlpha = 1;
+  drawRulers(g, M, W, H, ox, oy, k, C);
+  const P = pen(), lw = $("trueW").checked ? Math.max(0.6, P.penW * k) : 1;
   if (drag && drag.h) {        // live drag: outlines of the moving items only; everything recomputes on release
-    for (const part of result.parts) if (!sel.has(part.it.id)) strokePath(g, T, part.strokes, itemColour(part.it), Math.max(0.6, P.penW * k));
+    for (const part of result.parts) if (!sel.has(part.it.id)) strokePath(g, T, part.strokes, shownColour(itemColour(part.it)), lw);
     g.lineWidth = 1;
-    for (const it of selItems()) { g.strokeStyle = itemColour(it); g.beginPath();
+    for (const it of selItems()) { g.strokeStyle = shownColour(itemColour(it)); g.beginPath();
       const sh = placeShapes(it, baseOf(it)).shapes, lim = 20000; let n = 0;
       for (const s of sh) for (const rr of s.rings) { if (n > lim) break; n += rr.pts.length; g.moveTo(...T(rr.pts[0])); for (const p of rr.pts.slice(1)) g.lineTo(...T(p)); if (rr.closed) g.closePath(); }
       g.stroke(); }
-    drawBox(g, T); return;
+    drawBox(g, T); floatUI(null); return;
   }
+  const simOn = sim.t < 1 && result.strokes.length;
   if ($("showTravel").checked && result.strokes.length) {
-    g.strokeStyle = "rgba(240,120,120,.6)"; g.lineWidth = 0.8; g.beginPath();
+    g.strokeStyle = C.warn; g.globalAlpha = 0.55; g.lineWidth = 0.8; g.beginPath();
     let p = { x: M.centre.x - M.offX, y: M.centre.y - M.offY };
-    for (const s of result.strokes) { g.moveTo(...T(p)); g.lineTo(...T(s.pts[0])); p = s.pts.at(-1); }
-    g.stroke();
+    const nT = simOn ? simIndex().i + 1 : result.strokes.length;
+    for (const s of result.strokes.slice(0, nT)) { g.moveTo(...T(p)); g.lineTo(...T(s.pts[0])); p = s.pts.at(-1); }
+    g.stroke(); g.globalAlpha = 1;
   }
-  for (const part of result.parts) strokePath(g, T, part.strokes, itemColour(part.it), Math.max(0.6, P.penW * k));
-  if (sel.size) drawBox(g, T);
+  if (!simOn) for (const part of result.parts) strokePath(g, T, part.strokes, shownColour(itemColour(part.it)), lw);
+  else drawSim(g, T, lw, C);
+  if (sel.size && !simOn) drawBox(g, T);
+  floatUI(sel.size && !simOn ? T : null);
+}
+function drawRulers(g, M, W, H, ox, oy, k, C) {
+  const bx0 = ox, bx1 = ox + M.bedW * k, by0 = oy - M.bedH * k, by1 = oy;
+  const top = Math.min(Math.max(by0 - RUL, 56), H - 40 - RUL), left = Math.min(Math.max(bx0 - RUL, 0), W - RUL);
+  const minor = [1, 2, 5, 10, 20].find(s => s * k >= 5) || 50, label = [5, 10, 20, 50, 100].find(s => s * k >= 34) || 200;
+  const vx0 = Math.max(bx0, left + RUL), vx1 = Math.min(bx1, W), vy0 = Math.max(by0, top + RUL), vy1 = Math.min(by1, H);
+  g.fillStyle = C.panel; g.globalAlpha = 0.92;
+  if (vx1 > vx0) g.fillRect(vx0, top, vx1 - vx0, RUL);
+  if (vy1 > vy0) g.fillRect(left, vy0, RUL, vy1 - vy0);
+  g.globalAlpha = 1;
+  g.strokeStyle = C.mute; g.fillStyle = C.mute; g.lineWidth = 1; g.font = "9px 'JetBrains Mono', monospace";
+  g.beginPath();
+  for (let mm = 0; mm <= M.bedW + 1e-6; mm += minor) {
+    const x = Math.round(ox + mm * k) + .5; if (x < vx0 - 1 || x > vx1 + 1) continue;
+    const L = mm % label === 0 ? 9 : mm % (minor * 5) === 0 || mm % 10 === 0 ? 6 : 3;
+    g.moveTo(x, top + RUL); g.lineTo(x, top + RUL - L);
+  }
+  for (let mm = 0; mm <= M.bedH + 1e-6; mm += minor) {
+    const y = Math.round(oy - mm * k) + .5; if (y < vy0 - 1 || y > vy1 + 1) continue;
+    const L = mm % label === 0 ? 9 : mm % (minor * 5) === 0 || mm % 10 === 0 ? 6 : 3;
+    g.moveTo(left + RUL, y); g.lineTo(left + RUL - L, y);
+  }
+  g.globalAlpha = 0.8; g.stroke(); g.globalAlpha = 1;
+  for (let mm = 0; mm <= M.bedW + 1e-6; mm += label) { const x = ox + mm * k; if (x < vx0 - 1 || x > vx1 - 8) continue; g.fillText(String(mm), x + 2, top + 9); }
+  for (let mm = label; mm <= M.bedH + 1e-6; mm += label) { const y = oy - mm * k; if (y < vy0 + 6 || y > vy1) continue; g.fillText(String(mm), left + 1, y - 2); }
+  g.strokeStyle = C.line; g.beginPath(); g.moveTo(vx0, top + RUL + .5); g.lineTo(vx1, top + RUL + .5); g.moveTo(left + RUL + .5, vy0); g.lineTo(left + RUL + .5, vy1); g.stroke();
 }
 function strokePath(g, T, strokes, col, lw) {
   g.strokeStyle = col; g.lineWidth = lw; g.lineJoin = "round"; g.lineCap = "round";
@@ -430,22 +510,115 @@ function strokePath(g, T, strokes, col, lw) {
   for (const s of strokes) { g.moveTo(...T(s.pts[0])); if (s.pts.length === 2 && s.pts[0].x === s.pts[1].x && s.pts[0].y === s.pts[1].y) { const [a, b] = T(s.pts[0]); g.lineTo(a + 0.01, b); } else for (let i = 1; i < s.pts.length; i++) g.lineTo(...T(s.pts[i])); }
   g.stroke();
 }
+
+// ---------- plot simulation ----------
+// a timeline over the strokes in plot order, timed like the stats (draw at pen speed, travel at 100 mm/s, lift + dwell per stroke)
+function simPrepare(M) {
+  const P = pen(), S = result.strokes, cum = new Float64Array(S.length + 1), lenOf = new Float64Array(S.length);
+  let pos = { x: M.centre.x - M.offX, y: M.centre.y - M.offY }, t = 0;
+  const per = 2 * (P.zUp - P.zDraw) / P.lift + P.dwell;
+  for (let i = 0; i < S.length; i++) {
+    const s = S[i]; let L = 0;
+    for (let j = 1; j < s.pts.length; j++) L += Math.hypot(s.pts[j].x - s.pts[j - 1].x, s.pts[j].y - s.pts[j - 1].y);
+    lenOf[i] = L;
+    t += Math.hypot(s.pts[0].x - pos.x, s.pts[0].y - pos.y) / 100 + per + L / P.speed;
+    cum[i + 1] = t; pos = s.pts.at(-1);
+  }
+  const cols = []; for (const part of result.parts) for (let i = 0; i < part.strokes.length; i++) cols.push(part.it);
+  Object.assign(sim, { cum, lenOf, total: t, cols, speed: P.speed });
+}
+function simIndex() {
+  const tt = sim.t * sim.total, c = sim.cum; let lo = 0, hi = c.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= tt) lo = m; else hi = m; }
+  const i = Math.min(lo, result.strokes.length - 1), drawT = sim.lenOf[i] / sim.speed, into = tt - (c[i + 1] - drawT);
+  return { i, f: drawT > 0 ? Math.max(0, Math.min(1, into / drawT)) : (tt >= c[i + 1] ? 1 : 0) };
+}
+function drawSim(g, T, lw, C) {
+  const S = result.strokes, { i, f } = simIndex();
+  g.globalAlpha = C.dark ? 0.13 : 0.12;
+  for (const part of result.parts) strokePath(g, T, part.strokes, shownColour(itemColour(part.it)), lw);
+  g.globalAlpha = 1;
+  let run = [], runCol = null;
+  const flush = () => { if (run.length) strokePath(g, T, run, runCol, lw); run = []; };
+  for (let j = 0; j < i; j++) { const col = shownColour(itemColour(sim.cols[j])); if (col !== runCol) { flush(); runCol = col; } run.push(S[j]); }
+  flush();
+  // the stroke being drawn, up to the pen
+  const s = S[i], want = f * sim.lenOf[i], pts = [s.pts[0]]; let acc = 0, tip = s.pts[0];
+  for (let j = 1; j < s.pts.length && f > 0; j++) {
+    const a = s.pts[j - 1], b = s.pts[j], d = Math.hypot(b.x - a.x, b.y - a.y);
+    if (acc + d >= want) { const u = d ? (want - acc) / d : 1; tip = { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u }; pts.push(tip); break; }
+    acc += d; pts.push(b); tip = b;
+  }
+  if (pts.length > 1) strokePath(g, T, [{ pts }], shownColour(itemColour(sim.cols[i])), lw);
+  const [x, y] = T(f > 0 ? tip : s.pts[0]);
+  g.fillStyle = C.accent; g.shadowColor = C.accent; g.shadowBlur = 12; g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill(); g.shadowBlur = 0;
+}
+const fmtT = sec => { sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60, p = n => String(n).padStart(2, "0"); return h ? `${h}:${p(m)}:${p(s)}` : `${m}:${p(s)}`; };
+const PLAY_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 1.5v9l7.5-4.5z" fill="currentColor"/></svg>', PAUSE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1.5h2.5v9H2.5zM7 1.5h2.5v9H7z" fill="currentColor"/></svg>';
+function simUI() {
+  const has = result.strokes.length > 0;
+  $("simPlay").disabled = $("simRange").disabled = !has;
+  $("simPlay").innerHTML = sim.playing ? PAUSE_ICON : PLAY_ICON;
+  $("simPlay").dataset.tip = sim.playing ? "Pause" : "Play the plot";
+  $("simPlay").setAttribute("aria-label", sim.playing ? "Pause" : "Play the plot");
+  $("simRange").value = Math.round(sim.t * 1000);
+  $("simTime").textContent = has ? `${fmtT(sim.t * sim.total)} / ${fmtT(sim.total)}` : "–";
+}
+function simStop() { sim.playing = false; cancelAnimationFrame(sim.raf); simUI(); }
+function simPlay() {
+  if (!result.strokes.length) return;
+  if (sim.playing) return simStop();
+  if (sim.t >= 1) sim.t = 0;
+  sim.playing = true;
+  const dur = Math.min(40, Math.max(8, sim.total / 120)) * 1000;   // a whole plot plays in 8-40 s
+  let last = performance.now();
+  const step = now => {
+    if (!sim.playing) return;
+    sim.t = Math.min(1, sim.t + (now - last) / dur); last = now;
+    draw(machine()); simUI();
+    if (sim.t >= 1) { sim.playing = false; simUI(); return; }
+    sim.raf = requestAnimationFrame(step);
+  };
+  simUI(); sim.raf = requestAnimationFrame(step);
+}
+$("simPlay").onclick = simPlay;
+$("simRange").addEventListener("input", () => { if (sim.playing) { sim.playing = false; cancelAnimationFrame(sim.raf); } sim.t = +$("simRange").value / 1000; simUI(); draw(machine()); });
+$("trueW").addEventListener("input", () => draw(machine()));
+
 const HANDLES = { nw: [0, 1], n: [.5, 1], ne: [1, 1], e: [1, .5], se: [1, 0], s: [.5, 0], sw: [0, 0], w: [0, .5] };
 function handlePos(B, id) { const [u, v] = HANDLES[id]; return { x: B.x0 + u * B.w, y: B.y0 + v * B.h }; }
 function selBox() { const L = selItems(); return L.length ? unionBox(L) : null; }
 function drawBox(g, T) {
   const L = selItems(); if (!L.length) return;
+  const C = TC();
   g.lineWidth = 1;
-  if (L.length > 1) for (const it of L) { const b = itemBox(it), [a, bb] = T({ x: b.x0, y: b.y1 }), [c, d] = T({ x: b.x1, y: b.y0 }); g.strokeStyle = "rgba(44,75,214,.35)"; g.setLineDash([2, 3]); g.strokeRect(a, bb, c - a, d - bb); }
+  if (L.length > 1) for (const it of L) { const b = itemBox(it), [a, bb] = T({ x: b.x0, y: b.y1 }), [c, d] = T({ x: b.x1, y: b.y0 }); g.strokeStyle = C.accent; g.globalAlpha = 0.4; g.setLineDash([2, 3]); g.strokeRect(a, bb, c - a, d - bb); g.globalAlpha = 1; }
   const B = selBox(), [a, b] = T({ x: B.x0, y: B.y1 }), [c, d] = T({ x: B.x1, y: B.y0 });
-  g.strokeStyle = "#2c4bd6"; g.setLineDash([4, 3]); g.strokeRect(a, b, c - a, d - b); g.setLineDash([]);
+  g.strokeStyle = C.accent; g.setLineDash([4, 3]); g.strokeRect(a, b, c - a, d - b); g.setLineDash([]);
   if (L.some(it => it.locked)) return;
-  g.fillStyle = "#fff";
+  g.fillStyle = C.bed;
   for (const id in HANDLES) { const [x, y] = T(handlePos(B, id)); g.fillRect(x - 5, y - 5, 10, 10); g.strokeRect(x - 5, y - 5, 10, 10); }
+}
+// floating toolbar above the selection
+function floatUI(T) {
+  const fb = $("floatBar");
+  if (!T || !sel.size) { fb.hidden = true; return; }
+  const B = selBox(), [a, b] = T({ x: B.x0, y: B.y1 }), [c, d] = T({ x: B.x1, y: B.y0 });
+  const st = $("cv"), W = st.clientWidth, H = st.clientHeight;
+  if (c < 0 || a > W || d < 0 || b > H) { fb.hidden = true; return; }
+  fb.hidden = false;
+  const fw = fb.offsetWidth, fh = fb.offsetHeight;
+  let top = b - fh - 12; if (top < 60) top = Math.min(d + 12, H - fh - 46);
+  fb.style.left = Math.max(8, Math.min(W - fw - 8, (a + c) / 2 - fw / 2)) + "px";
+  fb.style.top = Math.max(60, top) + "px";
+  const locked = selItems().some(i => i.locked);
+  for (const btn of fb.querySelectorAll("button")) btn.disabled = locked;
 }
 
 // ---------- item list ----------
 const ICON = { svg: "◇", image: "▦", text: "T", gen: "✺", stl: "⬡" };
+const EYE_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" stroke="currentColor" stroke-width="1.3" fill="none"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>';
+const LOCK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="7" rx="1.5" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M5.5 7V5a2.5 2.5 0 015 0" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>';
 let dragRow = null;
 function renderList() {
   const el = $("itemList"); el.innerHTML = "";
@@ -465,6 +638,9 @@ function renderList() {
   $("grpBtn").disabled = sel.size < 2; $("ungrpBtn").disabled = !selItems().some(i => i.group != null);
   $("dupBtn").disabled = $("delBtn").disabled = !sel.size;
   for (const b of document.querySelectorAll("#alignBar button")) b.disabled = !sel.size;
+  $("itemCount").textContent = items.length || "";
+  $("emptyPane").hidden = items.length > 0;
+  $("docName").textContent = items.some(i => i.visible) ? baseName() : "";
 }
 const groupNames = new Map();
 function groupName(g, mem) { return groupNames.get(g) || `Group (${mem.length})`; }
@@ -475,14 +651,14 @@ function mkRow(o) {
   row.draggable = true;
   if (isG) row.dataset.grp = o.grp; else row.dataset.id = it.id;
   const sw = document.createElement("button"); sw.className = "swb"; sw.title = "Preview colour";
-  if (isG) { sw.style.visibility = "hidden"; } else { sw.style.background = itemColour(it); sw.onclick = e => { e.stopPropagation(); openPicker(it, sw); }; }
+  if (isG) { sw.style.visibility = "hidden"; } else { sw.style.background = shownColour(itemColour(it)); sw.onclick = e => { e.stopPropagation(); openPicker(it, sw); }; }
   const ic = document.createElement("span"); ic.className = "ic"; ic.textContent = isG ? "▾" : ICON[it.type] || "•";
   if (!isG && effMode(it) === "image:stipple") ic.textContent = "⁘";
   const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = isG ? o.name : it.name; nm.title = (isG ? o.name : it.name) + " (double-click to rename)";
   nm.ondblclick = e => { e.stopPropagation(); rename(nm, isG ? o.grp : null, it); };
-  const eye = document.createElement("button"); eye.className = "tg" + ((isG ? o.visible : it.visible) ? "" : " off"); eye.textContent = "👁"; eye.title = "Show / hide (hidden items are not plotted)";
+  const eye = document.createElement("button"); eye.className = "tg" + ((isG ? o.visible : it.visible) ? "" : " off"); eye.innerHTML = EYE_SVG; eye.setAttribute("aria-label", "Show or hide"); eye.title = "Show / hide (hidden items are not plotted)";
   eye.onclick = e => { e.stopPropagation(); const L = isG ? items.filter(x => x.group === o.grp) : [it], v = !L.every(x => x.visible); for (const x of L) x.visible = v; renderList(); update(false); };
-  const lk = document.createElement("button"); lk.className = "tg" + ((isG ? o.locked : it.locked) ? "" : " off"); lk.textContent = "🔒"; lk.title = "Lock (can't be moved or picked on the preview)";
+  const lk = document.createElement("button"); lk.className = "tg" + ((isG ? o.locked : it.locked) ? "" : " off"); lk.innerHTML = LOCK_SVG; lk.setAttribute("aria-label", "Lock"); lk.title = "Lock (can't be moved or picked on the preview)";
   lk.onclick = e => { e.stopPropagation(); const L = isG ? items.filter(x => x.group === o.grp) : [it], v = !L.every(x => x.locked); for (const x of L) x.locked = v; renderList(); update(false); };
   row.append(sw, ic, nm, eye, lk);
   row.onclick = e => {
@@ -573,7 +749,8 @@ function refreshLabels() {
   L("m3yaw", v => v + "°"); L("m3pitch", v => v + "°"); L("m3roll", v => v + "°"); L("m3persp", v => v ? v + "%" : "flat");
 }
 // show the sections that fit the selected item
-function sectionUI() {
+function sectionUI() { sectionUI0(); panelUI(); }
+function sectionUI0() {
   const it = single(), one = !!it, any = sel.size > 0;
   const mode = it ? effMode(it) : "";
   $("posSec").hidden = !any;
@@ -694,7 +871,12 @@ $("fontDel").onclick = async () => { const it = single(); if (!it || it.set.font
   for (const x of items) if (x.type === "text" && x.set.font === "u:" + n) x.set.font = "h:futural"; fillFonts(it.set.font); update(false); };
 
 // ---------- pattern generators ----------
-for (const [k, T] of Object.entries(Gen.TYPES)) { $("addGen").add(new Option(T.name, k)); $("gType").add(new Option(T.name, k)); }
+for (const [k, T] of Object.entries(Gen.TYPES)) {
+  $("gType").add(new Option(T.name, k));
+  const b = document.createElement("button"); b.textContent = T.name; b.dataset.gen = k;
+  b.onclick = () => { closeMenus(); const it = newItem("gen", T.name); it.set.gType = k; addItem(it); };
+  $("genMenu").appendChild(b);
+}
 function renderGenParams(it) {
   const T = Gen.TYPES[it.set.gType], box = $("genParams"); box.innerHTML = "";
   let row = null;
@@ -712,7 +894,6 @@ function renderGenParams(it) {
     b.onclick = () => { it.set.gp.seed = 1 + Math.floor(Math.random() * 9999); renderGenParams(it); update(true); }; box.appendChild(b); }
 }
 $("gType").onchange = () => { const it = single(); if (!it || it.type !== "gen") return; it.set.gType = $("gType").value; it.set.gp = {}; it.name = Gen.TYPES[it.set.gType].name; renderGenParams(it); renderList(); update(true); centreNew(it); };
-$("addGen").onchange = () => { const t = $("addGen").value; $("addGen").value = ""; if (!t) return; const it = newItem("gen", Gen.TYPES[t].name); it.set.gType = t; addItem(it); };
 $("addText").onclick = () => { const it = newItem("text", textName("Hello")); it.set.tsize = 10; addItem(it); setTimeout(() => { $("txt").focus(); $("txt").select(); }, 50); };
 
 // ---------- adding items ----------
@@ -873,8 +1054,9 @@ function exportUI() {
   const M = machine();
   $("expWarn").textContent = M.bedW !== 180 || M.bedH !== 180 ? "The built-in template is A1 mini start and end code (180 × 180 bed). Another printer needs its own template: check the file before sending." : "";
   $("exportBtn").disabled = !result.strokes.length || !!window.__exportBlocked;
-  if (!items.length) $("expNote").textContent = "Load a drawing to export.";
-  else if (window.__exportBlocked && result.strokes.length) $("expNote").textContent = "Move or shrink the drawing into the plotting area to export.";
+  $("exportBtn").dataset.tip = !items.length ? "Load a drawing to export" : window.__exportBlocked ? "Part of the drawing is outside the plotting area" : "Build the file for Bambu Studio";
+  $("exportBtn").dataset.tipPos = "below";
+  if (window.__exportBlocked && result.strokes.length) $("expNote").textContent = "Move or shrink the drawing into the plotting area to export.";
 }
 function baseName() {
   const vis = items.filter(i => i.visible);
@@ -907,17 +1089,17 @@ function exportOptions() {
 $("exportBtn").onclick = async () => {
   clearTimeout(pending); compute();
   if (!result.strokes.length || window.__exportBlocked) return;
-  const btn = $("exportBtn"); btn.disabled = true; btn.textContent = "Building…";
+  const btn = $("exportBtn"); btn.disabled = true; $("exportLab").textContent = "Building…";
   $("expWarn").textContent = "";
   try {
     const opts = exportOptions(), fname = opts.plates[0].name + ".gcode.3mf";
     const { blob, plates } = await Export.build(opts, thumbPng);
     download(blob, fname);
     const s = plates[0].stats;
-    btn.textContent = "Export .gcode.3mf"; exportUI();
+    $("exportLab").textContent = "Export .gcode.3mf"; exportUI();
     $("expNote").textContent = `Saved ${fname} (${(blob.size / 1024).toFixed(0)} KB): ${s.lifts.toLocaleString()} pen lifts, about ${Math.max(1, Math.round(s.tTotal / 60))} min including homing.`;
   } catch (e) {
-    btn.textContent = "Export .gcode.3mf"; exportUI();
+    $("exportLab").textContent = "Export .gcode.3mf"; exportUI();
     $("expWarn").textContent = "Export failed: " + e.message;
   }
 };
@@ -991,7 +1173,11 @@ function hitHandle(e) {
 const CURSOR = { move: "move", nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
 cv.addEventListener("pointerdown", e => {
   const a = document.activeElement; if (a && a !== document.body) a.blur();
-  closePicker();
+  closePicker(); closeMenus();
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size === 2) { startPinch(); return; }
+  if (touches.size > 2) return;
+  if (tool === "pan" || spaceDown || e.button === 1) { cv.setPointerCapture(e.pointerId); panDrag = { x: e.clientX, y: e.clientY, px: view.px, py: view.py }; cv.style.cursor = "grabbing"; return; }
   const p = toBed(e);
   let h = hitHandle(e);
   if (!h) {
@@ -1006,6 +1192,11 @@ cv.addEventListener("pointerdown", e => {
   drag = { h, p0: p, v0: new Map(selItems().map(it => [it.id, { ...it.view }])), B0: selBox(), moved: false };
 });
 cv.addEventListener("pointermove", e => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  cursorUI(e);
+  if (pinch) { movePinch(); return; }
+  if (panDrag) { view.px = panDrag.px + e.clientX - panDrag.x; view.py = panDrag.py + e.clientY - panDrag.y; draw(machine()); return; }
+  if (tool === "pan" || spaceDown) { cv.style.cursor = "grab"; if (!drag) return; }
   if (!drag) { const h = hitHandle(e) || (itemAt(toBed(e)) ? "move" : null); cv.style.cursor = h ? CURSOR[h] : "default"; return; }
   const p = toBed(e), { h, p0, v0, B0 } = drag;
   if (Math.hypot(p.x - p0.x, p.y - p0.y) > 0.01) drag.moved = true;
@@ -1029,12 +1220,18 @@ cv.addEventListener("pointermove", e => {
   }
   syncPosFields(); draw(machine());
 });
-const endDrag = () => { if (!drag) return; const moved = drag.moved; drag = null; if (moved) update(true); else draw(machine()); };
+const endDrag = e => {
+  if (e && e.pointerId != null) touches.delete(e.pointerId);
+  if (pinch) { if (touches.size < 2) pinch = null; return; }
+  if (panDrag) { panDrag = null; cv.style.cursor = tool === "pan" || spaceDown ? "grab" : "default"; return; }
+  if (!drag) return; const moved = drag.moved; drag = null; if (moved) update(true); else draw(machine()); };
 cv.addEventListener("pointerup", endDrag);
 cv.addEventListener("pointercancel", endDrag);
+cv.addEventListener("pointerleave", () => { $("cursorXY").textContent = ""; });
 
 // ---------- global settings ----------
 $("preset").onchange = () => { applyPreset(); update(false); };
+$("penW").addEventListener("input", penUI);
 for (const id of ["penW", "speed", "accel", "dwell", "lift", "tipX", "tipY", "bedW", "bedH", "offX", "offY", "margin", "clear", "showTravel"]) $(id).addEventListener("input", () => update(false));
 for (const id of ["placement"]) $(id).addEventListener("input", () => { $("expNote").textContent = ""; exportUI(); });
 const GLOBAL_IDS = [...document.querySelectorAll("#penSec input, #penSec select, #machSec input, #machSec select, #expSec input, #expSec select")];
@@ -1083,8 +1280,19 @@ $("redoBtn").onclick = redo;
 
 // ---------- keyboard ----------
 document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && anyMenuOpen()) { closeMenus(); return; }
   if (isField(e.target)) return;
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (e.key === " " && !spaceDown) { e.preventDefault(); spaceDown = true; cv.style.cursor = "grab"; return; }
+  if (mod && k === "o") { e.preventDefault(); $("fileIn").click(); return; }
+  if (!mod && !e.altKey) {
+    if (k === "v") return setTool("sel");
+    if (k === "h") return setTool("pan");
+    if (k === "t") { e.preventDefault(); return $("addText").click(); }
+    if (k === "+" || k === "=") return zoomBy(1.25);
+    if (k === "-" || k === "_") return zoomBy(0.8);
+    if (k === "0") return zoomFit();
+  }
   if ((e.key === "Delete" || e.key === "Backspace") && sel.size && !mod) { e.preventDefault(); deleteSel(); }
   else if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
   else if (mod && ((k === "z" && e.shiftKey) || k === "y")) { e.preventDefault(); redo(); }
@@ -1098,6 +1306,127 @@ document.addEventListener("keydown", e => {
     update(true);
   }
 });
+
+// ---------- view: tools, zoom, pan, pinch, cursor readout ----------
+let tool = "sel", spaceDown = false, panDrag = null, pinch = null;
+const touches = new Map();
+function setTool(t) { tool = t; $("toolSel").classList.toggle("on", t === "sel"); $("toolPan").classList.toggle("on", t === "pan"); cv.style.cursor = t === "pan" ? "grab" : "default"; }
+$("toolSel").onclick = () => setTool("sel");
+$("toolPan").onclick = () => setTool("pan");
+document.addEventListener("keyup", e => { if (e.key === " ") { spaceDown = false; if (!panDrag) cv.style.cursor = tool === "pan" ? "grab" : "default"; } });
+function zoomUI() { $("zoomLab").textContent = Math.round(view.z * 100) + "%"; }
+function zoomAt(sx, sy, f) {
+  const M = machine(), W = cv.clientWidth, H = cv.clientHeight, L0 = layout(M, W, H);
+  const p = { x: (sx - L0.ox) / L0.k, y: (L0.oy - sy) / L0.k };
+  view.z = Math.max(0.5, Math.min(25, view.z * f));
+  const L1 = layout(M, W, H);
+  view.px += sx - (L1.ox + p.x * L1.k); view.py += sy - (L1.oy - p.y * L1.k);
+  zoomUI(); draw(M);
+}
+function zoomBy(f) { zoomAt(cv.clientWidth / 2, cv.clientHeight / 2, f); }
+function zoomFit() { view = { z: 1, px: 0, py: 0 }; zoomUI(); draw(machine()); }
+$("zIn").onclick = () => zoomBy(1.25);
+$("zOut").onclick = () => zoomBy(0.8);
+$("zFit").onclick = zoomFit;
+$("zoomLab").onclick = zoomFit; $("zoomLab").style.cursor = "pointer"; $("zoomLab").title = "Show the whole bed";
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
+  const mouseWheel = e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY));
+  if (e.ctrlKey || mouseWheel) zoomAt(sx, sy, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+  else { view.px -= e.deltaX; view.py -= e.deltaY; draw(machine()); }
+}, { passive: false });
+function pinchState() { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
+function startPinch() {
+  if (drag) { for (const it of selItems()) { const v = drag.v0.get(it.id); if (v) Object.assign(it.view, v); } drag = null; }
+  panDrag = null; pinch = { ...pinchState(), z: view.z };
+}
+function movePinch() {
+  const s = pinchState(), r = cv.getBoundingClientRect();
+  if (pinch.d > 0) zoomAt(s.x - r.left, s.y - r.top, (pinch.z * s.d / pinch.d) / view.z);
+  view.px += s.x - pinch.x; view.py += s.y - pinch.y; pinch.x = s.x; pinch.y = s.y;
+  draw(machine());
+}
+function cursorUI(e) {
+  if (!vp) return;
+  const p = toBed(e), M = machine();
+  $("cursorXY").textContent = p.x >= 0 && p.y >= 0 && p.x <= M.bedW && p.y <= M.bedH ? `X ${p.x.toFixed(1).padStart(5, " ")}  Y ${p.y.toFixed(1).padStart(5, " ")}` : "";
+}
+
+// ---------- side panel: tabs, fill tiles ----------
+let activeTab = "posSec";
+const typeLabel = it => it.type === "svg" ? "SVG" : it.type === "image" ? (it.set.imgMode === "stipple" ? "Image · stipple" : "Image · traced") : it.type === "text" ? "Text" :
+  it.type === "gen" ? "Pattern · " + (Gen.TYPES[it.set.gType] || { name: "" }).name : it.type === "stl" ? "3D model" : "";
+function panelUI() {
+  const any = sel.size > 0, it = single();
+  $("selPanel").hidden = !any;
+  if (!any) return;
+  const L = selItems(), groups = new Set(L.map(x => x.group));
+  $("selName").textContent = it ? it.name : groups.size === 1 && L[0].group != null ? groupName(L[0].group, L) : `${L.length} items`;
+  $("selType").textContent = it ? typeLabel(it) : groups.size === 1 && L[0].group != null ? `group of ${L.length}` : "selection";
+  const show = it ? activeTab : "posSec";
+  for (const b of document.querySelectorAll(".tabs button")) { b.disabled = b.dataset.pane !== "posSec" && !it; b.setAttribute("aria-selected", String(b.dataset.pane === show)); }
+  $("posPane").hidden = show !== "posSec"; $("paneDraw").hidden = show !== "paneDraw"; $("paneHalo").hidden = show !== "paneHalo";
+  if (it) for (const b of document.querySelectorAll("#fillTiles button")) b.setAttribute("aria-pressed", String(b.dataset.v === it.set.pattern));
+}
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => { activeTab = b.dataset.pane; panelUI(); };
+for (const b of document.querySelectorAll("#fillTiles button")) b.onclick = () => {
+  if (!single()) return;
+  $("pattern").value = b.dataset.v; $("pattern").dispatchEvent(new Event("input"));
+};
+
+// ---------- menus, pen popover, machine dialog, theme, side drawer ----------
+const MENUS = ["addMenu", "genMenu", "alignPop", "penPop"];
+const anyMenuOpen = () => MENUS.some(id => !$(id).hidden) || !!$("pop");
+function closeMenus(keep = []) { for (const id of MENUS) if (!keep.includes(id)) $(id).hidden = true; for (const b of ["addBtn", "mGen", "penBtn", "alignToggle"]) $(b).classList.remove("open"); }
+function openMenu(id, anchor, where, keep = []) {
+  const m = $(id);
+  if (!m.hidden) { closeMenus(keep); return; }
+  closeMenus(keep); closePicker();
+  m.hidden = false; anchor.classList.add("open");
+  const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+  let x = r.left, y = r.bottom + 6;
+  if (where === "right") { x = r.right + 8; y = r.top - 6; }
+  if (where === "alignRight") { x = r.right - mw; }
+  if (where === "above") { x = r.left + r.width / 2 - mw / 2; y = r.top - mh - 8; if (y < 60) y = r.bottom + 8; }
+  m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, x)) + "px";
+  m.style.top = Math.max(8, Math.min(innerHeight - mh - 8, y)) + "px";
+}
+document.addEventListener("pointerdown", e => {
+  if (!MENUS.some(id => !$(id).hidden)) return;
+  if (MENUS.some(id => $(id).contains(e.target)) || ["addBtn", "railGen", "penBtn", "alignToggle", "mGen"].some(id => $(id).contains(e.target))) return;
+  closeMenus();
+}, true);
+$("addBtn").onclick = () => openMenu("addMenu", $("addBtn"), "alignRight");
+$("railGen").onclick = () => openMenu("genMenu", $("railGen"), "right");
+$("mGen").onclick = () => openMenu("genMenu", $("mGen"), "right", ["addMenu"]);
+$("penBtn").onclick = () => openMenu("penPop", $("penBtn"), "below");
+$("alignToggle").onclick = () => { $("alignHint").textContent = units().length > 1 ? "Align the selected items to each other" : "Align to the plotting area"; openMenu("alignPop", $("alignToggle"), "above"); };
+for (const id of ["railOpen", "importBtn", "railStl"]) $(id).onclick = () => $("fileIn").click();
+$("mOpen").onclick = $("mStl").onclick = () => { closeMenus(); $("fileIn").click(); };
+$("mPaste").onclick = () => { closeMenus(); $("pasteBtn").click(); };
+$("mText").onclick = () => { closeMenus(); $("addText").click(); };
+const dlg = $("machDlg");
+$("machBtn").onclick = () => { closeMenus(); dlg.showModal(); };
+$("machClose").onclick = $("machDone").onclick = () => dlg.close();
+dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
+const SUN = '<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="3.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M9 1.5v2M9 14.5v2M1.5 9h2M14.5 9h2M3.7 3.7l1.4 1.4M12.9 12.9l1.4 1.4M3.7 14.3l1.4-1.4M12.9 5.1l1.4-1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const MOON = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M14.5 11.2A6.5 6.5 0 016.8 3.5a6.5 6.5 0 107.7 7.7z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/></svg>';
+function themeUI() {
+  const dark = document.documentElement.dataset.theme !== "light";
+  $("themeBtn").innerHTML = dark ? SUN : MOON;
+  $("themeBtn").dataset.tip = dark ? "Light theme" : "Dark theme";
+  $("themeBtn").setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+}
+$("themeBtn").onclick = () => {
+  const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("a1plotter-theme", t); } catch (e) {}
+  themeCache = null; themeUI(); renderList(); draw(machine());
+};
+$("sideBtn").onclick = () => document.body.classList.toggle("sideOpen");
+themeUI(); zoomUI(); simUI(); penUI();
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => draw(machine()));
 
 // ---------- start ----------
 const stageRO = new ResizeObserver(() => draw(machine()));
