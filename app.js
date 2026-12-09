@@ -932,19 +932,32 @@ function loadSvgText(text, name) {
   let b;
   try { b = svgBase(text); } catch (e) { $("warns").textContent = e.message; return; }
   // one item per ink colour, as a group (paper colours stay as paper in every colour)
+  // weight = how much ink a colour puts down (outline length of its shapes), so a few tinted specks don't count as a colour
   const thr = FORM_DEF.thr / 100, cols = new Map();
+  const inkLen = sh => { let L = 0; for (const r of sh.rings) for (let i = 1; i < r.pts.length; i++) L += Math.hypot(r.pts[i].x - r.pts[i - 1].x, r.pts[i].y - r.pts[i - 1].y); return L || 1e-6; };
   for (const sh of b.base) {
-    if (sh.fillLum != null && sh.fillLum < thr && sh.fillHex) cols.set(sh.fillHex, (cols.get(sh.fillHex) || 0) + 1);
-    if (sh.strokeLum != null && sh.strokeLum < thr && sh.strokeHex) cols.set(sh.strokeHex, (cols.get(sh.strokeHex) || 0) + 1);
+    const L = inkLen(sh);
+    if (sh.fillLum != null && sh.fillLum < thr && sh.fillHex) cols.set(sh.fillHex, (cols.get(sh.fillHex) || 0) + L);
+    if (sh.strokeLum != null && sh.strokeLum < thr && sh.strokeHex) cols.set(sh.strokeHex, (cols.get(sh.strokeHex) || 0) + L);
   }
-  // merge near-identical colours (traced or anti-aliased art has dozens of almost-black shades):
-  // the most used colour starts a cluster, every colour within MERGE of a cluster's colour joins it
-  const MERGE = 64, centres = [], toCentre = new Map();
-  for (const [hex] of [...cols].sort((a, c) => c[1] - a[1])) {
-    const v = hexRgb(hex), hit = centres.find(([, cv]) => Math.hypot(v[0] - cv[0], v[1] - cv[1], v[2] - cv[2]) <= MERGE);
-    if (hit) toCentre.set(hex, hit[0]); else { centres.push([hex, v]); toCentre.set(hex, hex); }
+  // 1) merge near-identical colours (traced or anti-aliased art has dozens of almost-black shades):
+  //    the colour with the most ink starts a cluster, every colour within MERGE of a cluster's colour joins it
+  // 2) a cluster with under MINOR of the drawing's ink is folded into the nearest bigger cluster
+  // near-blacks (no channel above NEAR_BLACK, e.g. dark red, dark olive, charcoal) all count as one black: no pen tells them apart
+  const MERGE = 80, MINOR = 0.08, NEAR_BLACK = 100;
+  const dark = v => Math.max(...v) <= NEAR_BLACK, dist = (a, c) => dark(a) && dark(c) ? 0 : Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]);
+  const centres = [], toCentre = new Map();
+  for (const [hex, n] of [...cols].sort((a, c) => c[1] - a[1])) {
+    const v = hexRgb(hex), hit = centres.find(c => dist(v, c.v) <= MERGE);
+    if (hit) { toCentre.set(hex, hit.hex); hit.n += n; } else { centres.push({ hex, v, n }); toCentre.set(hex, hex); }
   }
-  if (centres.length < cols.size) {
+  const total = centres.reduce((s, c) => s + c.n, 0), major = centres.filter(c => c.n >= MINOR * total);
+  if (!major.length && centres.length) major.push(centres[0]);
+  for (const c of centres) if (!major.includes(c)) {
+    const to = major.reduce((best, m) => dist(c.v, m.v) < dist(c.v, best.v) ? m : best, major[0]);
+    for (const [h, t] of toCentre) if (t === c.hex) toCentre.set(h, to.hex);
+  }
+  if (major.length < cols.size) {
     b.base = b.base.map(sh => ({ ...sh, fillHex: toCentre.get(sh.fillHex) || sh.fillHex, strokeHex: toCentre.get(sh.strokeHex) || sh.strokeHex }));
     const merged = new Map();
     for (const [hex, n] of cols) merged.set(toCentre.get(hex), (merged.get(toCentre.get(hex)) || 0) + n);
