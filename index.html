@@ -3400,13 +3400,14 @@ const Stl = (() => {
 <script>
 // ---------- A1 Plotter app: items on the bed -> strokes -> preview and export ----------
 const $ = id => document.getElementById(id);
-// shades: how many values one pen shows by layering passes (Sharpie: 2, from the Dec 9 sphere test; others untested guesses)
+// shades: how many values one pen shows by layering passes (Marker: 2, from the Dec 9 sphere test with a Sharpie; others untested guesses)
 const PRESETS = {
   fine:   { name: "Fine: ballpoint, pencil, fineliner (9 mm holder)", penW: 0.30, speed: 15, accel: 1500, dwell: 0.2, lift: 30, tipX: 0, tipY: 0, shades: 3 },
-  sharpie13: { name: "Sharpie (13 mm holder)", penW: 1.0, speed: 20, accel: 1500, dwell: 0, lift: 30, tipX: 0, tipY: -3, shades: 2 },
-  medium: { name: "Medium: thin Sharpie, thin Crayola (untested)", penW: 0.8, speed: 20, accel: 1500, dwell: 0, lift: 30, shades: 3 },
-  broad:  { name: "Broad: Sharpie, Crayola, highlighter (untested)", penW: 2.0, speed: 20, accel: 1500, dwell: 0, lift: 30, shades: 2 },
+  marker: { name: "Marker (13 mm holder)", penW: 1.0, speed: 20, accel: 1500, dwell: 0, lift: 30, tipX: 0, tipY: -3, shades: 2 },
+  thickMarker: { name: "Thick marker (21 mm holder, untested)", penW: 2.0, speed: 20, accel: 1500, dwell: 0, lift: 30, tipX: 0, tipY: 0, shades: 2 },
 };
+// old preset keys from earlier saves
+const PRESET_ALIAS = { sharpie13: "marker", medium: "marker", broad: "thickMarker" };
 for (const [k, p] of Object.entries(PRESETS)) { $("preset").add(new Option(p.name, k)); $("itemPen").add(new Option(p.name, k)); }
 function applyPreset() { const p = PRESETS[$("preset").value]; for (const k of ["penW", "speed", "accel", "dwell", "lift", "tipX", "tipY"]) if (k in p) $(k).value = p[k]; penUI(); }
 function penUI() { const p = PRESETS[$("preset").value]; $("penName").textContent = p ? p.name.split(/[:(]/)[0].trim() : "Pen"; const w = parseFloat($("penW").value); $("penWLab").textContent = isFinite(w) ? w.toFixed(2) + " mm" : ""; }
@@ -3427,7 +3428,7 @@ function pen() {
   return { penW: num("penW"), speed: num("speed"), accel: num("accel"), dwell: num("dwell"), lift: num("lift"), zDraw: Z_DRAW, zUp: Z_DRAW + COMPRESS + clear };
 }
 // an item's pen: the main pen (top bar, editable) or a preset picked for that item
-const penKeyOf = it => (it && it.set.pen && PRESETS[it.set.pen]) ? it.set.pen : "";
+const penKeyOf = it => { const k = it && it.set.pen ? (PRESET_ALIAS[it.set.pen] || it.set.pen) : ""; return PRESETS[k] ? k : ""; };
 function penFor(it) {
   const k = penKeyOf(it);
   if (!k) return pen();
