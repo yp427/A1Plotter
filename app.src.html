@@ -188,21 +188,13 @@
 
   <details open id="expSec"><summary>Export</summary>
     <div class="row">
-      <label>Pen insert<select id="insMode"><option value="wait">Timed wait</option><option value="pause">Printer pause</option></select></label>
-      <label id="waitRow">Wait (s)<input type="number" id="waitS" step="1" min="1" value="10"></label>
-      <label id="pauseTRow" hidden>Nozzle during pause (°C)<input type="number" id="pauseT" step="5" min="0" max="120" value="0"></label>
+      <label class="check"><input type="checkbox" id="placement" checked> Placement check</label>
     </div>
-    <div class="row">
-      <label>Cue<select id="cue"><option value="wiggle">Head nudge</option><option value="beep">Beep</option><option value="none">None</option></select></label>
-      <label class="check" style="align-self:end;padding-bottom:6px"><input type="checkbox" id="placement" checked> Placement check</label>
-    </div>
-    <div class="tip" id="pauseTip" hidden>Printer pause: resume from the printer screen or Studio. The firmware heats the nozzle during a pause. 0 leaves it alone; 40–50 °C tests holding it low (untested).</div>
-    <div class="tip">Head nudge: the head parks at the centre, then moves 10 mm right and back once. The wait starts when it stops: insert the pen and count down. It doesn't move again until the wait is over. Beep is silent if the printer's sounds are off.</div>
     <div class="tip">Placement check: before drawing, the raised pen traces the drawing's outer box so you can see where it lands on the paper.</div>
     <button class="primary" id="exportBtn" disabled>Export .gcode.3mf</button>
     <div class="warns" id="expWarn"></div>
     <div class="file" id="expNote"></div>
-    <div class="tip">In Bambu Studio: open the file, then Send. Tape the paper down first; insert the pen when the head stops at the centre.</div>
+    <div class="tip">In Bambu Studio: open the file, then Send. Tape the paper down first. The pen stays in its holder; it starts drawing straight after homing.</div>
     <button class="revert" data-revert="expSec">Revert to defaults</button>
   </details>
 </aside>
@@ -545,8 +537,6 @@ function drawBox(g, T) {
 
 // ---------- export ----------
 function exportUI() {
-  const pause = $("insMode").value === "pause";
-  $("waitRow").hidden = pause; $("pauseTRow").hidden = !pause; $("pauseTip").hidden = !pause;
   const M = machine();
   $("expWarn").textContent = M.bedW !== 180 || M.bedH !== 180
     ? "The built-in template is A1 mini start and end code (180 × 180 bed). Another printer needs its own template: check the file before sending." : "";
@@ -578,7 +568,7 @@ function exportOptions() {
   const M = machine(), name = baseName();
   return { title: "A1 Plotter export",
     machine: { centre: M.centre, offX: M.machOffX, offY: M.machOffY, area: M.area },
-    print: { mode: $("insMode").value, wait: num("waitS") || 10, pauseTemp: num("pauseT") || 0, cue: $("cue").value, placement: $("placement").checked },
+    print: { placement: $("placement").checked },
     plates: [{ name, strokes, pen: pen(), tip: M.tip }] };
 }
 $("exportBtn").onclick = async () => {
@@ -766,7 +756,7 @@ for (const b of document.querySelectorAll("#lineMode button")) b.onclick = () =>
 for (const id of ["pattern", "fillWhich", "density", "angle", "crossDelta", "passes", "insetW", "dir", "outline", "connect",
                   "penW", "speed", "accel", "dwell", "lift", "tipX", "tipY", "bedW", "bedH", "offX", "offY", "margin", "clear", "showTravel"])
   $(id).addEventListener("input", () => update(false));
-for (const id of ["insMode", "waitS", "pauseT", "cue", "placement"]) $(id).addEventListener("input", () => { $("expNote").textContent = ""; exportUI(); });
+for (const id of ["placement"]) $(id).addEventListener("input", () => { $("expNote").textContent = ""; exportUI(); });
 // "Revert to defaults": each section's inputs go back to the values they had when the page opened
 const DEFAULTS = {};
 for (const sec of ["fillSec", "penSec", "machSec", "expSec"])

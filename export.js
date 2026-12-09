@@ -68,7 +68,7 @@ const Export = (() => {
   // ---- G-code for one plate ----
   // plate: { name, strokes:[{pts:[{x,y}]}], pen:{speed, accel, dwell, lift, zUp, zDraw, penW}, tip:{x,y} }
   // m: { centre:{x,y}, offX, offY, area:{x0,y0,x1,y1} }   (offX/offY: machine pen offset, without the tip)
-  // pr: { mode:'wait'|'pause', wait, pauseTemp, cue:'wiggle'|'beep'|'none', placement:bool }
+  // pr: { placement:bool }
   const Z_FIRST = 10, Z_SAFE = 15, TRAVEL = 100, PLACE_F = 1800;
   function bboxOf(strokes) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -87,15 +87,7 @@ const Export = (() => {
       "; update layer progress", "M73 L1", "M991 S0 P0 ;notify layer change", "",
       `; ===== ${title} =====`, "G90", `G1 Z${Z_SAFE} F600`, `G1 X${t3(m.centre.x)} Y${t3(m.centre.y)} F6000`,
       `G92 X${t3(gx)} Y${t3(gy)} ; pen offset incl. this pen's tip offset`, "M104 S0", "M400"];
-    // cue: the head nudges 10 mm right and back once; the wait starts the moment it stops
-    if (pr.cue === "wiggle") d.push("; cue: head nudge, the wait starts when it stops", `G1 X${t3(gx + 10)} Y${t3(gy)} F3000`, `G1 X${t3(gx)} Y${t3(gy)} F3000`, "M400");
-    else if (pr.cue === "beep") d.push("; cue: beep", "M1006 S1", "M1006 A0 B10 L100 C37 D10 M100 E37 F10 N100", "M1006 W");
-    if (pr.mode === "pause") {
-      const t = Math.round(pr.pauseTemp || 0);
-      if (t > 0) d.push(`M104 S${t} ; nozzle target during the pause (test)`);
-      d.push("M400 U1 ; pause: insert the pen, then resume");
-      if (t > 0) d.push("M104 S0");
-    } else d.push(`G4 S${t3(pr.wait)} ; insert the pen`);
+    // no pen-insert wait: the pen stays in its sliding holder the whole time (Dec 9)
     d.push(`M204 S${Math.round(P.accel)}`, `G1 Z${Z_FIRST} F${ZF}`, "", "; FEATURE: Outer wall", `; LINE_WIDTH: ${t3(P.penW)}`);
     if (pr.placement) {
       d.push("; placement check: pen-up trace of the drawing's bounding box");
