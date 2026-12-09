@@ -53,6 +53,8 @@
   #exportBtn { width:100%; margin-top:10px; padding:9px 10px; font-weight:600; }
   #expNote { margin-top:6px; }
   .paste { width:100%; margin-bottom:2px; }
+  .hist { display:flex; gap:6px; }
+  .hist button { padding:4px 9px; font-size:13px; }
 </style>
 </head>
 <body>
@@ -94,7 +96,7 @@
       <button id="fit">Fit</button><button id="centre">Centre</button>
     </div>
     <button id="revert" class="revert">Revert to original</button>
-    <div class="tip">Drag the drawing on the preview to move it; drag a handle to resize. Hold Shift while dragging to flip Uniform for that drag. Fit makes it as large as it can be, centred on the bed. Revert restores the SVG's own size, no rotation or mirroring, centred.</div>
+    <div class="tip">Click the drawing on the preview to select it; Delete or Backspace removes it. Drag the drawing on the preview to move it; drag a handle to resize. Hold Shift while dragging to flip Uniform for that drag. Fit makes it as large as it can be, centred on the bed. Revert restores the SVG's own size, no rotation or mirroring, centred.</div>
   </details>
 
   <details open><summary>Lines</summary>
@@ -207,6 +209,7 @@
 
 <main>
   <div class="bar">
+    <span class="hist"><button id="undoBtn" title="Undo (Ctrl+Z / ⌘Z)" disabled>↶ Undo</button><button id="redoBtn" title="Redo (Ctrl+Shift+Z / ⌘⇧Z)" disabled>↷ Redo</button></span>
     <span>Size <b id="sSize">–</b></span>
     <span>Line <b id="sDraw">–</b></span>
     <span>Pen lifts <b id="sLifts">–</b></span>
@@ -265,6 +268,7 @@ let parsed = null, base = null;      // base: shapes at scale 1 mm per unit, cen
 const view = { sx: 1, sy: 1, cx: 90, cy: 90, rot: 0, mx: 1, my: 1 };
 let mmPerUnit = 25.4 / 96, drag = null, vp = null;
 let strokes = [], srcName = "";
+let selected = false;                // drawing selected on the preview: box + handles shown, Delete/Backspace removes it
 
 const num = id => parseFloat($(id).value);
 function machine() {
@@ -343,6 +347,7 @@ function loadText(text, name, keepView = false) {
   mmPerUnit = parsed.mmPerUnit;
   if (keepView) { update(true); return; }
   view.rot = 0; view.mx = 1; view.my = 1; view.sx = view.sy = 1; $("rotDeg").value = 0;
+  selected = true;
   const b0 = baseBox();
   $("origSize").textContent = `Original ${(b0.w * mmPerUnit).toFixed(1)} × ${(b0.h * mmPerUnit).toFixed(1)} mm`;
   doFit();
@@ -422,6 +427,7 @@ function update(syncFields) {
   $("expNote").textContent = "";
   clearTimeout(pending);
   pending = setTimeout(compute, 60);
+  scheduleCommit();
 }
 function compute() {
   const M = machine();
@@ -521,7 +527,7 @@ function draw(M) {
   g.beginPath();
   for (const s of strokes) { g.moveTo(...T(s.pts[0])); for (let i = 1; i < s.pts.length; i++) g.lineTo(...T(s.pts[i])); }
   g.stroke();
-  if (base) drawBox(g, T);
+  if (base && selected) drawBox(g, T);
 }
 // selection box in pen coordinates, with 8 handles
 function box() {
@@ -687,13 +693,16 @@ const toBed = e => { const r = cv.getBoundingClientRect(); return { x: (e.client
 function hit(e) {
   if (!base || !vp) return null;
   const B = box(), p = toBed(e), tol = 8 / vp.k;
-  for (const id in HANDLES) { const h = handlePos(B, id); if (Math.abs(p.x - h.x) <= tol && Math.abs(p.y - h.y) <= tol) return id; }
+  if (selected) for (const id in HANDLES) { const h = handlePos(B, id); if (Math.abs(p.x - h.x) <= tol && Math.abs(p.y - h.y) <= tol) return id; }
   if (p.x >= B.x0 && p.x <= B.x1 && p.y >= B.y0 && p.y <= B.y1) return "move";
   return null;
 }
 const CURSOR = { move: "move", nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
 cv.addEventListener("pointerdown", e => {
-  const h = hit(e); if (!h) return;
+  const a = document.activeElement; if (a && a !== document.body) a.blur();    // so Delete/Backspace reach the drawing, not a field
+  const h = hit(e);
+  if (!h) { if (selected) { selected = false; draw(machine()); } return; }
+  if (!selected) { selected = true; draw(machine()); }
   cv.setPointerCapture(e.pointerId);
   drag = { h, p0: toBed(e), v0: { ...view }, B0: box() };
 });
@@ -766,9 +775,98 @@ for (const b of document.querySelectorAll("[data-revert]")) b.onclick = () => {
   for (const [e, v] of DEFAULTS[b.dataset.revert]) { if (e.type === "checkbox") e.checked = v; else e.value = v; }
   update(false);
 };
+// ---------- undo / redo ----------
+// A snapshot holds the drawing (shared references: geometry is never edited in place), the view and every sidebar setting.
+// Changes are committed 400 ms after the last update, so a slider drag or typing a number is one step.
+const HIST_IDS = [...document.querySelectorAll("aside input[id], aside select[id]")].map(e => e.id).filter(id => id !== "fileIn");
+const HIST_MAX = 100;
+let undoStack = [], redoStack = [], curSnap = null, commitT = null, restoring = false;
+function snap() {
+  return {
+    doc: { parsed, base, raster, mmPerUnit, srcName, fileName: $("fileName").textContent, origSize: $("origSize").textContent,
+           warns: $("warns").innerHTML, inkHidden: $("inkBox").hidden, speckHidden: $("speckRow").hidden },
+    view: { ...view },
+    inputs: Object.fromEntries(HIST_IDS.map(id => { const e = $(id); return [id, e.type === "checkbox" ? e.checked : e.value]; })),
+    lineMode: lineMode(),
+  };
+}
+function sameSnap(a, b) {
+  return a.doc.base === b.doc.base && a.doc.raster === b.doc.raster && a.doc.srcName === b.doc.srcName &&
+    JSON.stringify([a.view, a.inputs, a.lineMode]) === JSON.stringify([b.view, b.inputs, b.lineMode]);
+}
+function commitNow() {
+  clearTimeout(commitT); commitT = null;
+  if (restoring) return;
+  const s = snap();
+  if (curSnap && sameSnap(curSnap, s)) { curSnap = s; return; }   // keep latest labels/warnings without a new step
+  if (curSnap) { undoStack.push(curSnap); if (undoStack.length > HIST_MAX) undoStack.shift(); }
+  curSnap = s; redoStack = [];
+  histUI();
+}
+function scheduleCommit() { if (restoring) return; clearTimeout(commitT); commitT = setTimeout(commitNow, 400); histUI(); }
+function refreshLabels() {
+  $("thrVal").textContent = $("thr").value + "%";
+  $("smoothVal").textContent = +$("smooth").value ? $("smooth").value + "%" : "off";
+  $("speckVal").textContent = $("speck").value + " px";
+  const t = +$("thinNum").value || 0; $("thinVal").textContent = t ? "up to " + t + " mm" : "off";
+}
+function restore(s) {
+  restoring = true;
+  clearTimeout(retraceT); clearTimeout(thinT); clearTimeout(commitT); commitT = null;
+  const hadBase = !!base;
+  ({ parsed, base, raster, mmPerUnit, srcName } = s.doc);
+  $("fileName").textContent = s.doc.fileName; $("origSize").textContent = s.doc.origSize;
+  $("warns").innerHTML = s.doc.warns; $("inkBox").hidden = s.doc.inkHidden; $("speckRow").hidden = s.doc.speckHidden;
+  Object.assign(view, s.view);
+  for (const id of HIST_IDS) { const e = $(id); if (e.type === "checkbox") e.checked = s.inputs[id]; else e.value = s.inputs[id]; }
+  for (const o of document.querySelectorAll("#lineMode button")) o.setAttribute("aria-pressed", o.dataset.v === s.lineMode ? "true" : "false");
+  refreshLabels();
+  if (!base) selected = false; else if (!hadBase) selected = true;   // a drawing brought back by undo/redo comes back selected
+  drag = null;
+  update(true);
+  restoring = false;
+  curSnap = s;
+  histUI();
+}
+function undo() {
+  if (commitT) commitNow();            // a change still waiting to be recorded counts as the latest step
+  if (!undoStack.length) return;
+  redoStack.push(curSnap); restore(undoStack.pop());
+}
+function redo() {
+  if (commitT) commitNow();
+  if (!redoStack.length) return;
+  undoStack.push(curSnap); restore(redoStack.pop());
+}
+function histUI() { $("undoBtn").disabled = !undoStack.length && !commitT; $("redoBtn").disabled = !redoStack.length; }
+$("undoBtn").onclick = undo;
+$("redoBtn").onclick = redo;
+
+// ---------- delete the selected drawing ----------
+function deleteDrawing() {
+  if (!base) return;
+  parsed = null; base = null; raster = null; srcName = ""; selected = false; drag = null;
+  smoothCache = null; thinCache = null;
+  $("fileName").textContent = ""; $("origSize").textContent = ""; $("warns").textContent = "";
+  $("inkBox").hidden = true; $("speckRow").hidden = true; $("lineNote").textContent = ""; $("thinNote").textContent = "";
+  update(false);
+  commitNow();
+}
+const isField = t => t && (t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable ||
+  (t.tagName === "INPUT" && !["checkbox", "range", "button", "file"].includes(t.type)));
+document.addEventListener("keydown", e => {
+  if (isField(e.target)) return;                       // typing in a field keeps its own Backspace and undo
+  const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if ((e.key === "Delete" || e.key === "Backspace") && selected && base && !mod) { e.preventDefault(); deleteDrawing(); }
+  else if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+  else if (mod && ((k === "z" && e.shiftKey) || k === "y")) { e.preventDefault(); redo(); }
+  else if (e.key === "Escape" && selected) { selected = false; draw(machine()); }
+});
+
 const stageRO = new ResizeObserver(() => draw(machine()));
 stageRO.observe(document.querySelector(".stage"));
 update(false);
+clearTimeout(commitT); commitT = null; curSnap = snap(); histUI();
 </script>
 </body>
 </html>
