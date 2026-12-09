@@ -3779,6 +3779,9 @@ function TC() {
   const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue("--" + n).trim();
   const c = { th, dark: th !== "light" };
   for (const n of ["bg", "panel", "panel2", "line", "line2", "text", "mute", "accent", "accent2", "warn", "bed", "grid", "gridMajor", "star", "star2", "ink", "unr1", "unr2", "glow"]) c[n] = v(n);
+  // the bed stays white paper on both themes: everything drawn on it uses the light theme's colours
+  Object.assign(c, { bed: "#ffffff", grid: "rgba(0,0,0,.045)", gridMajor: "rgba(0,0,0,.11)", ink: "#15121f",
+    accent: "#0784a3", accent2: "#b45309", warn: "#c0263d", unr1: "rgba(192,38,61,.05)", unr2: "rgba(192,38,61,.16)" });
   const pc = document.createElement("canvas"); pc.width = pc.height = 10;
   const pg = pc.getContext("2d"); pg.fillStyle = c.unr1; pg.fillRect(0, 0, 10, 10);
   pg.strokeStyle = c.unr2; pg.lineWidth = 2; pg.beginPath();
@@ -3786,14 +3789,8 @@ function TC() {
   pg.stroke(); c.hatchCanvas = pc; c.hatch = null;
   return themeCache = c;
 }
-// preview colour of an item: on the dark theme, near-black ink shows as the theme's ink colour and dark colours are lifted
-function shownColour(hex) {
-  const c = TC(); if (!c.dark || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
-  const [r, g, b] = hexRgb(hex), L = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  if (L < 0.2) return c.ink;
-  if (L < 0.5) { const m = x => Math.round(x + (255 - x) * 0.4); return `rgb(${m(r)},${m(g)},${m(b)})`; }
-  return hex;
-}
+// preview colour of an item: its real ink colour on both themes (the bed is always white)
+function shownColour(hex) { return hex; }
 const RUL = 22;                       // ruler band, px
 let view = { z: 1, px: 0, py: 0 };    // zoom and pan of the bed view
 function layout(M, W, H) {
