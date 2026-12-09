@@ -561,6 +561,16 @@
     <label>Mask<select data-k="maskMode" id="maskMode"><option value="cover">Covers what's under it</option><option value="window">Shows only what's inside it</option></select></label>
     <label class="check"><input type="checkbox" data-k="maskSolid" id="maskSolid" checked> Solid shape (fill holes and closed loops)</label>
     <label class="check"><input type="checkbox" data-k="maskDraw" id="maskDraw" checked> Draw this item too</label>
+    <label>Pattern windows<select data-k="maskPat" id="maskPat"><option value="none" selected>None (solid mask)</option><option value="hatch">Hatching</option><option value="cross">Crosshatch</option><option value="zigzag">Zigzag</option><option value="waves">Waves</option><option value="concentric">Concentric</option><option value="spiral">Spiral</option><option value="swirl">Swirl</option><option value="stipple">Dots</option></select></label>
+    <div id="maskPatRows">
+      <div class="row three">
+        <label>Spacing (mm)<input type="number" data-k="maskSp" id="maskSp" step="0.5" min="0.2" value="2"></label>
+        <label>Angle (°)<input type="number" data-k="maskAng" id="maskAng" step="5" value="45"></label>
+        <label>Window (%)<input type="number" data-k="maskWin" id="maskWin" step="5" min="0" max="100" value="50"></label>
+      </div>
+      <label class="check"><input type="checkbox" data-k="maskEdge" id="maskEdge"> Draw the window edges</label>
+      <div class="tip">The pattern's lines become gaps in the mask: what's below shows through them. Window = how much of each spacing is open (100% opens everything). Many windows over a filled item below mean many short strokes: watch the lift count.</div>
+    </div>
     <div class="tip">Cuts every item below this one in the list. With Draw this item off, the shape is an invisible cutter: dashed on the preview, not plotted.</div>
     <div class="tip" id="maskNote"></div>
 </div>

@@ -349,7 +349,7 @@ function clipOut(strokes, halo) {
 // ---------- mask: cut the items below to this item's shape ----------
 // region = the item's ink shapes (filled areas, lines at their width or the pen width), rasterised; Solid fills every enclosed hole
 function maskOf(it, strokes, P) {
-  const s = it.set, key = [it._c.strokes && it._c.strokes.key, s.maskSolid, P.penW].join("|");
+  const s = it.set, key = [it._c.strokes && it._c.strokes.key, s.maskSolid, P.penW, s.maskPat, s.maskSp, s.maskAng, s.maskWin, s.maskEdge].join("|");
   return cached(it, "mask", key, () => {
     const k = Math.sqrt(Math.abs(it.view.sx * it.view.sy)) || 1, ops = [];   // {fill|stroke|erase, rings, w}
     const vec = (it.type === "svg" || it.type === "image" || it.type === "text") && effMode(it) !== "image:stipple";
@@ -389,13 +389,32 @@ function maskOf(it, strokes, P) {
       while (h < t) { const i = q[h++], x = i % GW; if (x > 0) push(i - 1); if (x < GW - 1) push(i + 1); if (i >= GW) push(i - GW); if (i < (GH - 1) * GW) push(i + GW); }
       for (let i = 0; i < inn.length; i++) inn[i] = out[i] ? 0 : 1;
     }
+    // outline of the whole shape (preview only, when the mask isn't drawn)
+    const gridOf = a => ({ grid: flipRows(Float32Array.from(a, v => v ? 1 : -1), GW, GH), W: GW, H: GH, x0, y0: y1 - GH * res, res });
+    let edge = [];
+    try { edge = Patterns.iso(gridOf(inn), 0).map(pts => ({ pts, closed: false })); } catch (e) { edge = []; }
+    // mask pattern: the pattern's lines, drawn as strips of the window width, are cut out of the mask (windows onto what's below)
+    let winEdge = [];
+    if (s.maskPat && s.maskPat !== "none" && edge.length) {
+      const sp = Math.max(0.2, +s.maskSp || 2), ww = sp * Math.max(0, Math.min(100, +s.maskWin || 0)) / 100;
+      if (ww > 0) {
+        const shape = [{ rings: edge.map(e => ({ pts: e.pts, closed: true })), filled: true, stroked: false, fillLum: 0, strokeLum: null, sw: 0 }];
+        const pat = Fill.build(shape, { pattern: s.maskPat, penW: sp, density: 1, angle: +s.maskAng || 0, crossDelta: 90, passes: 2, insetW: 0, outline: false, connect: true, oneWay: false, smallFill: false, ignoreHoles: false,
+          opts: { zigH: 2, waveH: 1.5, waveL: sp * 4, waveShift: 0, concMode: "rings", spCx: 0, spCy: 0, spDir: "cw", swScale: sp * 8, swSeed: 1, stDens: 1, stDot: "tap", stSeed: 1 } }, { x: x0, y: y0 }).filter(st => st.kind === "fill");
+        const c2 = document.createElement("canvas"); c2.width = GW; c2.height = GH;
+        const g2 = c2.getContext("2d", { willReadFrequently: true });
+        g2.setTransform(1 / res, 0, 0, -1 / res, -x0 / res, y1 / res);
+        g2.strokeStyle = "#000"; g2.lineWidth = ww; g2.lineCap = "round"; g2.lineJoin = "round"; g2.beginPath();
+        for (const st of pat) { g2.moveTo(st.pts[0].x, st.pts[0].y); if (st.pts.length === 2 && st.pts[0].x === st.pts[1].x && st.pts[0].y === st.pts[1].y) g2.lineTo(st.pts[0].x + 1e-3, st.pts[0].y); else for (let q = 1; q < st.pts.length; q++) g2.lineTo(st.pts[q].x, st.pts[q].y); }
+        g2.stroke();
+        const b = g2.getImageData(0, 0, GW, GH).data, cut = new Uint8Array(GW * GH);
+        for (let i = 0; i < inn.length; i++) if (inn[i] && b[i * 4 + 3] > 127) { cut[i] = 1; inn[i] = 0; }
+        if (s.maskEdge) try { winEdge = Patterns.iso(gridOf(cut), 0).map(pts => ({ pts, closed: false, kind: "line" })); } catch (e) { winEdge = []; }
+      }
+    }
     let n = 0; for (let i = 0; i < inn.length; i++) n += inn[i];
     const inside = (x, y) => { const i = Math.floor((x - x0) / res), j = Math.floor((y1 - y) / res); return i >= 0 && j >= 0 && i < GW && j < GH && inn[j * GW + i] === 1; };
-    // outline of the region (preview only, when the mask isn't drawn)
-    const F = { grid: flipRows(Float32Array.from(inn, v => v ? 1 : -1), GW, GH), W: GW, H: GH, x0, y0: y1 - GH * res, res };
-    let edge = [];
-    try { edge = Patterns.iso(F, 0).map(pts => ({ pts, closed: false })); } catch (e) { edge = []; }
-    return { inside, bb: { x0, y0, x1, y1 }, edge, area: n * res * res };
+    return { inside, bb: { x0, y0, x1, y1 }, edge, winEdge, area: n * res * res };
   });
 }
 function flipRows(a, W, H) { const b = new Float32Array(a.length); for (let j = 0; j < H; j++) b.set(a.subarray((H - 1 - j) * W, (H - j) * W), j * W); return b; }
@@ -457,6 +476,7 @@ function compute() {
       for (let j = 0; j < i; j++) per[j].strokes = clipRegion(per[j].strokes, m, win);
       it._maskNote = i ? `Mask area ${m.area.toFixed(0)} mm². Cuts ${i} item${i > 1 ? "s" : ""} below.` : "Nothing below this item to mask: move it above the items it should cut.";
       if (!it.set.maskDraw) { per[i].strokes = []; per[i].edge = null; per[i].ghost = m.edge; }
+      if (m.winEdge.length) per[i].edge = [...(per[i].edge || []), ...m.winEdge];
     }
   }
   result = { parts: per.map(p => ({ it: p.it, strokes: p.edge && p.edge.length ? [...p.strokes, ...p.edge] : p.strokes })) };
@@ -946,6 +966,7 @@ function sectionUI0() {
   }
   if (it.type === "stl") { $("m3edgeRow").hidden = s.m3style !== "edges"; $("m3contRow").hidden = s.m3style !== "contours"; }
   if (it.type === "image") $("bgRows").hidden = !s.bgOn;
+  $("maskPatRows").hidden = !s.maskPat || s.maskPat === "none";
   const sp = it.type === "image" && !!it.src.split;
   $("thrRow").hidden = sp;
   if (it.type === "image") {
