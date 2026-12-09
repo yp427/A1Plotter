@@ -520,22 +520,27 @@ function clipOut(strokes, halo) {
 
 // ---------- mask: cut the items below to this item's shape ----------
 // region = the item's ink shapes (filled areas, lines at their width or the pen width), rasterised; Solid fills every enclosed hole
-function maskOf(it, strokes, P) {
-  const s = it.set, key = [it._c.strokes && it._c.strokes.key, s.maskSolid, P.penW, s.maskPat, s.maskSp, s.maskAng, s.maskWin, s.maskEdge].join("|");
-  return cached(it, "mask", key, () => {
-    const k = Math.sqrt(Math.abs(it.view.sx * it.view.sy)) || 1, ops = [];   // {fill|stroke|erase, rings, w}
-    const vec = (it.type === "svg" || it.type === "image" || it.type === "text") && effMode(it) !== "image:stipple";
-    if (vec) {
-      const fillAll = s.fillWhich === "all" && it.type !== "text";
-      for (const sh of placeShapes(it, prepared(it)).shapes) {
-        if (sh.occOnly) continue;
-        const closed = sh.rings.filter(r => r.pts.length > 2 && (r.closed || sh.filled));
-        if ((sh.filled || (fillAll && sh.fillLum != null)) && closed.length) ops.push({ op: "fill", rings: closed });
-        else if (sh.paper && closed.length) ops.push({ op: "erase", rings: closed });
-        if (sh.stroked) ops.push({ op: "stroke", rings: sh.rings, w: Math.max(P.penW, (sh.sw || 0) * k), cap: sh.cap, join: sh.join });
+// list: the item, or every visible member of a group (one shape for the whole group); s: the mask settings; hold: where the result is cached
+function maskOf(list, strokesList, P, s, hold) {
+  const key = [...list.map(it => (it._c.strokes && it._c.strokes.key) + "#" + it.id), s.maskSolid, P.penW, s.maskPat, s.maskSp, s.maskAng, s.maskWin, s.maskEdge].join("|");
+  return cached(hold, "mask", key, () => {
+    const ops = [];   // {fill|stroke|erase, rings, w}
+    list.forEach((it, n) => {
+      const k = Math.sqrt(Math.abs(it.view.sx * it.view.sy)) || 1, is = it.set, n0 = ops.length;
+      const vec = (it.type === "svg" || it.type === "image" || it.type === "text") && effMode(it) !== "image:stipple";
+      if (vec) {
+        const fillAll = is.fillWhich === "all" && it.type !== "text";
+        for (const sh of placeShapes(it, prepared(it)).shapes) {
+          if (sh.occOnly) continue;
+          const closed = sh.rings.filter(r => r.pts.length > 2 && (r.closed || sh.filled));
+          if ((sh.filled || (fillAll && sh.fillLum != null)) && closed.length) ops.push({ op: "fill", rings: closed });
+          else if (sh.paper && closed.length && list.length === 1) ops.push({ op: "erase", rings: closed });
+          if (sh.stroked) ops.push({ op: "stroke", rings: sh.rings, w: Math.max(P.penW, (sh.sw || 0) * k), cap: sh.cap, join: sh.join });
+        }
       }
-    }
-    if (!ops.length) ops.push({ op: "stroke", rings: strokes.map(st => ({ pts: st.pts, closed: st.closed })), w: P.penW });
+      if (ops.length === n0 && strokesList[n].length) ops.push({ op: "stroke", rings: strokesList[n].map(st => ({ pts: st.pts, closed: st.closed })), w: P.penW });
+    });
+    if (!ops.length) return null;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, pad = P.penW;
     for (const o of ops) { if (o.w) pad = Math.max(pad, o.w); for (const r of o.rings) for (const p of r.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); } }
     if (!isFinite(x0)) return null;
@@ -642,12 +647,25 @@ function compute() {
     it._maskNote = "";
     if (it.set.maskOn && per[i].own.length) {
       let m = null;
-      try { m = maskOf(it, per[i].own, penFor(it)); } catch (e) { console.error(e); }
+      try { m = maskOf([it], [per[i].own], penFor(it), it.set, it); } catch (e) { console.error(e); }
       if (!m) { it._maskNote = "This item has no shape to mask with."; continue; }
       const win = it.set.maskMode === "window";
       for (let j = 0; j < i; j++) per[j].strokes = clipRegion(per[j].strokes, m, win);
       it._maskNote = i ? `Mask area ${m.area.toFixed(0)} mm². Cuts ${i} item${i > 1 ? "s" : ""} below.` : "Nothing below this item to mask: move it above the items it should cut.";
       if (!it.set.maskDraw) { per[i].strokes = []; per[i].edge = null; per[i].ghost = m.edge; }
+      if (m.winEdge.length) per[i].edge = [...(per[i].edge || []), ...m.winEdge];
+    }
+    // group mask: the whole group's shape, applied once the loop reaches the group's bottom member
+    const g = it.group, gs = g != null ? groupMasks.get(g) : null;
+    if (gs && gs.maskOn && per.findIndex(p => p.it.group === g) === i) {
+      const mem = per.map((p, k) => ({ p, k })).filter(o => o.p.it.group === g && o.p.own.length);
+      let m = null;
+      if (!groupMaskHold.has(g)) groupMaskHold.set(g, { _c: {} });
+      try { if (mem.length) m = maskOf(mem.map(o => o.p.it), mem.map(o => o.p.own), penFor(mem[0].p.it), gs, groupMaskHold.get(g)); } catch (e) { console.error(e); }
+      if (!m) { groupMaskNote.set(g, "This group has no shape to mask with."); continue; }
+      for (let j = 0; j < i; j++) per[j].strokes = clipRegion(per[j].strokes, m, gs.maskMode === "window");
+      groupMaskNote.set(g, i ? `Mask area ${m.area.toFixed(0)} mm². Cuts ${i} item${i > 1 ? "s" : ""} below the group.` : "Nothing below this group to mask: move it above the items it should cut.");
+      if (!gs.maskDraw) { for (const o of mem) { o.p.strokes = []; o.p.edge = null; } per[i].ghost = m.edge; }
       if (m.winEdge.length) per[i].edge = [...(per[i].edge || []), ...m.winEdge];
     }
   }
@@ -1039,7 +1057,7 @@ function renderList() {
       const allSel = mem.every(m => sel.has(m.id));
       const row = mkRow({ grp: it.group, name: groupName(it.group, mem), sel: allSel, visible: mem.some(m => m.visible), locked: mem.every(m => m.locked) });
       el.appendChild(row);
-      for (const m of mem) el.appendChild(mkRow({ it: m, child: true }));
+      if (!collapsed.has(it.group)) for (const m of mem) el.appendChild(mkRow({ it: m, child: true }));
     } else el.appendChild(mkRow({ it }));
   }
   $("grpBtn").disabled = sel.size < 2; $("ungrpBtn").disabled = !selItems().some(i => i.group != null);
@@ -1050,6 +1068,11 @@ function renderList() {
   $("docName").textContent = items.some(i => i.visible) ? baseName() : "";
 }
 const groupNames = new Map();
+// group-level masks (settings like an item's mask*), their cache holders and notes; collapsed groups in the list
+const groupMasks = new Map(), groupMaskHold = new Map(), groupMaskNote = new Map(), collapsed = new Set();
+const MASK_KEYS = () => Object.keys(FORM_DEF).filter(k => k.startsWith("mask"));
+const groupMaskSet = g => { if (!groupMasks.has(g)) groupMasks.set(g, Object.fromEntries(MASK_KEYS().map(k => [k, FORM_DEF[k]]))); return groupMasks.get(g); };
+function pruneGroups() { const live = new Set(items.map(i => i.group)); for (const g of [...groupMasks.keys()]) if (!live.has(g)) groupMasks.delete(g); }
 function groupName(g, mem) { return groupNames.get(g) || `Group (${mem.length})`; }
 function mkRow(o) {
   const row = document.createElement("div");
@@ -1059,25 +1082,29 @@ function mkRow(o) {
   if (isG) row.dataset.grp = o.grp; else row.dataset.id = it.id;
   const sw = document.createElement("button"); sw.className = "swb"; sw.title = "Preview colour";
   if (isG) { sw.style.visibility = "hidden"; } else { sw.style.background = shownColour(itemColour(it)); sw.onclick = e => { e.stopPropagation(); openPicker(it, sw); }; }
-  const ic = document.createElement("span"); ic.className = "ic"; ic.textContent = isG ? "▾" : ICON[it.type] || "•";
+  const ic = document.createElement("span"); ic.className = "ic" + (isG ? " twisty" : ""); ic.textContent = isG ? (collapsed.has(o.grp) ? "▸" : "▾") : ICON[it.type] || "•";
+  if (isG) { ic.title = collapsed.has(o.grp) ? "Expand" : "Collapse"; ic.onclick = e => { e.stopPropagation(); collapsed.has(o.grp) ? collapsed.delete(o.grp) : collapsed.add(o.grp); renderList(); }; }
   if (!isG && effMode(it) === "image:stipple") ic.textContent = "⁘";
-  const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = isG ? o.name : it.name; nm.title = (isG ? o.name : it.name) + " (double-click to rename)";
-  nm.ondblclick = e => { e.stopPropagation(); rename(nm, isG ? o.grp : null, it); };
+  const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = isG ? o.name : it.name; nm.title = (isG ? o.name : it.name) + " (double-click to rename" + (isG ? "; renames every colour in the group)" : ")");
   const eye = document.createElement("button"); eye.className = "tg" + ((isG ? o.visible : it.visible) ? "" : " off"); eye.innerHTML = EYE_SVG; eye.setAttribute("aria-label", "Show or hide"); eye.title = "Show / hide (hidden items are not plotted)";
   eye.onclick = e => { e.stopPropagation(); const L = isG ? items.filter(x => x.group === o.grp) : [it], v = !L.every(x => x.visible); for (const x of L) x.visible = v; renderList(); update(false); };
   const lk = document.createElement("button"); lk.className = "tg" + ((isG ? o.locked : it.locked) ? "" : " off"); lk.innerHTML = LOCK_SVG; lk.setAttribute("aria-label", "Lock"); lk.title = "Lock (can't be moved or picked on the preview)";
   lk.onclick = e => { e.stopPropagation(); const L = isG ? items.filter(x => x.group === o.grp) : [it], v = !L.every(x => x.locked); for (const x of L) x.locked = v; renderList(); update(false); };
-  const mk = document.createElement("button"); mk.className = "tg mk";
-  if (isG) mk.style.visibility = "hidden";
-  else { mk.className += it.set.maskOn ? "" : " off"; mk.innerHTML = MASK_SVG; mk.setAttribute("aria-label", "Mask settings"); mk.title = it.set.maskOn ? "Mask on: cuts the items below (click for settings)" : "Mask (click for settings)";
-    mk.onclick = e => { e.stopPropagation(); openMaskPop(it); }; }
+  const mk = document.createElement("button"), mOn = isG ? !!(groupMasks.get(o.grp) || {}).maskOn : it.set.maskOn;
+  mk.className = "tg mk" + (mOn ? "" : " off"); mk.innerHTML = MASK_SVG; mk.setAttribute("aria-label", "Mask settings");
+  mk.title = (mOn ? "Mask on: cuts the items below" : "Mask") + (isG ? " (whole group as one shape)" : "") + " (click for settings)";
+  mk.onclick = e => { e.stopPropagation(); openMaskPop(isG ? { g: o.grp } : { it }); };
   row.append(sw, ic, nm, mk, eye, lk);
+  const rowIds = () => isG ? items.filter(x => x.group === o.grp).map(x => x.id) : [it.id];
   row.onclick = e => {
-    const ids = isG ? items.filter(x => x.group === o.grp).map(x => x.id) : [it.id];
+    const ids = rowIds();
+    // double click renames (the first click may have rebuilt the list, so the second click lands on a fresh row)
+    if (e.detail === 2 && !(e.shiftKey || e.ctrlKey || e.metaKey)) { rename(nm, isG ? o.grp : null, it); return; }
     if (e.shiftKey || e.ctrlKey || e.metaKey) { const allIn = ids.every(id => sel.has(id)); for (const id of ids) allIn ? sel.delete(id) : sel.add(id); }
-    else { sel = new Set(ids); }
+    else { const same = sel.size === ids.length && ids.every(id => sel.has(id)); if (same) return; sel = new Set(ids); }
     selChanged();
   };
+  row.oncontextmenu = e => { e.preventDefault(); const ids = rowIds(); if (!ids.every(id => sel.has(id))) { sel = new Set(ids); selChanged(); } openCtx(e.clientX, e.clientY); };
   row.ondragstart = e => { dragRow = isG ? { grp: o.grp } : { id: it.id }; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", "row"); };
   row.ondragover = e => { if (!dragRow) return; e.preventDefault(); const r = row.getBoundingClientRect(), top = e.clientY < r.top + r.height / 2; row.classList.toggle("over-top", top); row.classList.toggle("over-bot", !top); };
   row.ondragleave = () => row.classList.remove("over-top", "over-bot");
@@ -1091,17 +1118,45 @@ function mkRow(o) {
   return row;
 }
 // mask settings popover: selects the item, then opens beside its row's mask button
-function openMaskPop(it) {
-  const open = !$("maskPop").hidden && single() === it;
-  if (open) { closeMenus(); return; }
-  if (!(sel.size === 1 && sel.has(it.id))) { sel = new Set([it.id]); selChanged(); }
-  $("maskFor").textContent = it.name;
-  const b = document.querySelector(`.irow[data-id="${it.id}"] .mk`);
-  closeMenus(); openMenu("maskPop", b, "alignRight");
+// target: { it } for one item, { g } for a whole group (its members' shapes as one mask)
+let maskTarget = null;
+const maskSet = () => !maskTarget ? null : maskTarget.g != null ? groupMaskSet(maskTarget.g) : maskTarget.it.set;
+function openMaskPop(target) {
+  const same = maskTarget && (target.g != null ? maskTarget.g === target.g : maskTarget.it === target.it);
+  if (!$("maskPop").hidden && same) { closeMenus(); return; }
+  const ids = target.g != null ? items.filter(x => x.group === target.g).map(x => x.id) : [target.it.id];
+  if (!(sel.size === ids.length && ids.every(id => sel.has(id)))) { sel = new Set(ids); selChanged(); }
+  maskTarget = target;
+  const s = maskSet();
+  for (const e of $("maskPop").querySelectorAll("[data-k]")) writeEl(e, s[e.dataset.k]);
+  $("maskFor").textContent = target.g != null ? groupName(target.g, ids) + " (whole group)" : target.it.name;
+  maskPopUI();
+  const b = document.querySelector(target.g != null ? `.irow[data-grp="${target.g}"] .mk` : `.irow[data-id="${target.it.id}"] .mk`);
+  closeMenus();
+  if (b) openMenu("maskPop", b, "alignRight"); else { $("maskPop").hidden = false; placeAt($("maskPop"), innerWidth - 340, 120); }
+}
+function maskPopUI() {
+  const s = maskSet(); if (!s) return;
+  $("maskNote").textContent = !s.maskOn ? "" : maskTarget.g != null ? groupMaskNote.get(maskTarget.g) || "" : maskTarget.it._maskNote || "";
 }
 function rename(nm, grp, it) {
-  const inp = document.createElement("input"); inp.value = grp != null ? (groupNames.get(grp) || "") : it.name; nm.textContent = ""; nm.appendChild(inp); inp.focus(); inp.select();
-  const done = ok => { if (ok && inp.value.trim()) { if (grp != null) groupNames.set(grp, inp.value.trim()); else it.name = inp.value.trim(); scheduleCommit(); } renderList(); };
+  if (nm.querySelector("input")) return;
+  const mem = grp != null ? items.filter(x => x.group === grp) : [];
+  const inp = document.createElement("input"); inp.value = grp != null ? groupName(grp, mem).replace(/ \(\d+ colours\)$/, "") : it.name; nm.textContent = ""; nm.appendChild(inp); inp.focus(); inp.select();
+  let fin = false;
+  const done = ok => {
+    if (fin) return; fin = true;
+    const v = inp.value.trim();
+    if (ok && v) {
+      if (grp != null) {
+        // the group and every member: members keep their colour suffix ("Apple – Red", "Apple – Cream (paper)")
+        groupNames.set(grp, v);
+        for (const m of mem) { const at = m.name.lastIndexOf(" – "); m.name = v + (at >= 0 ? m.name.slice(at) : ""); if (m.src.baseName) m.src = { ...m.src, baseName: v }; }
+      } else it.name = v;
+      scheduleCommit();
+    }
+    renderList(); panelUI();
+  };
   inp.onkeydown = e => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); e.stopPropagation(); };
   inp.onblur = () => done(true);
   inp.onclick = e => e.stopPropagation();
@@ -1248,13 +1303,13 @@ function inkUI(it) {
   }
 }
 function notesUI() {
+  maskPopUI();
   const it = single();
   const w = items.filter(x => x._err).map(x => `⚠ ${x.name}: ${x._err}`);
   if (it && it._warn) w.unshift("⚠ " + it._warn);
   if (it && it.src.warnings) w.push(...it.src.warnings.map(x => "⚠ " + x));
   $("warns").innerHTML = w.join("<br>");
   if (!it) return;
-  $("maskNote").textContent = it.set.maskOn ? it._maskNote || "" : "";
   $("lineNote").textContent = it._lineNote || ""; $("thinNote").textContent = it._thinNote || "";
   $("sNote").textContent = effMode(it) === "image:stipple" ? it._info || "" : "";
   $("m3note").textContent = it.type === "stl" ? it._info || "" : "";
@@ -1278,6 +1333,12 @@ function syncPosFields() {
 for (const e of KEYED) {
   if (e.dataset.k === "gType") continue;
   e.addEventListener(e.type === "number" || e.tagName === "TEXTAREA" ? "input" : "input", () => {
+    if (e.closest("#maskPop") && maskTarget) {
+      const v = readEl(e); if (e.type === "number" && !isFinite(v)) return;
+      maskSet()[e.dataset.k] = v;
+      if (e.dataset.k === "maskOn") renderList();
+      maskPopUI(); update(false); return;
+    }
     const it = single(); if (!it) return;
     let v = readEl(e);
     if (e.type === "number" && !isFinite(v)) return;
@@ -1644,11 +1705,11 @@ function duplicate() {
   const gmap = new Map(), tmap = new Map(), copies = [];
   for (const it of L) { const c = cloneItem(it); c.view.cx += 5; c.view.cy -= 5;
     if (it.src.splitToken) { if (!tmap.has(it.src.splitToken)) tmap.set(it.src.splitToken, {}); c.src = { ...it.src, splitToken: tmap.get(it.src.splitToken) }; }
-    if (it.group != null) { if (!gmap.has(it.group)) { const g = nextGroup++; gmap.set(it.group, g); groupNames.set(g, (groupNames.get(it.group) || "Group") + " copy"); } c.group = gmap.get(it.group); }
+    if (it.group != null) { if (!gmap.has(it.group)) { const g = nextGroup++; gmap.set(it.group, g); groupNames.set(g, (groupNames.get(it.group) || "Group") + " copy"); if (groupMasks.has(it.group)) groupMasks.set(g, { ...groupMasks.get(it.group) }); } c.group = gmap.get(it.group); }
     copies.push(c); }
   items.push(...copies); sel = new Set(copies.map(c => c.id)); selChanged(); update(true);
 }
-function deleteSel() { if (!sel.size) return; items = items.filter(i => !sel.has(i.id)); sel.clear(); selChanged(); update(false); commitNow(); }
+function deleteSel() { if (!sel.size) return; items = items.filter(i => !sel.has(i.id)); pruneGroups(); sel.clear(); selChanged(); update(false); commitNow(); }
 function group() {
   const L = selItems(); if (L.length < 2) return;
   const g = nextGroup++;
@@ -1659,7 +1720,7 @@ function group() {
   rest.splice(at < 0 ? rest.length : at, 0, ...L);
   items = rest; selChanged(); update(false);
 }
-function ungroup() { for (const it of selItems()) it.group = null; selChanged(); update(false); }
+function ungroup() { for (const it of selItems()) it.group = null; pruneGroups(); selChanged(); update(false); }
 $("grpBtn").onclick = group; $("ungrpBtn").onclick = ungroup; $("dupBtn").onclick = duplicate; $("delBtn").onclick = deleteSel;
 
 // ---------- export ----------
@@ -1943,10 +2004,10 @@ for (const b of document.querySelectorAll("[data-revert]")) b.onclick = () => { 
 const HIST_MAX = 100;
 let undoStack = [], redoStack = [], curSnap = null, commitT = null, restoring = false;
 function snap() {
-  return { items: items.map(it => ({ ...it, view: { ...it.view }, set: JSON.parse(JSON.stringify(it.set)) })), sel: [...sel], groupNames: new Map(groupNames),
+  return { items: items.map(it => ({ ...it, view: { ...it.view }, set: JSON.parse(JSON.stringify(it.set)) })), sel: [...sel], groupNames: new Map(groupNames), groupMasks: new Map([...groupMasks].map(([k, v]) => [k, { ...v }])),
            globals: GLOBAL_IDS.map(e => readEl(e)) };
 }
-const snapKey = s => JSON.stringify([s.items.map(it => [it.id, it.type, it.name, it.visible, it.locked, it.colour, it.group, it.view, it.set]), s.globals, [...s.groupNames]]);
+const snapKey = s => JSON.stringify([s.items.map(it => [it.id, it.type, it.name, it.visible, it.locked, it.colour, it.group, it.view, it.set]), s.globals, [...s.groupNames], [...s.groupMasks]]);
 function commitNow() {
   clearTimeout(commitT); commitT = null;
   if (restoring) return;
@@ -1964,6 +2025,7 @@ function restore(s) {
   items = s.items.map(it => ({ ...it, view: { ...it.view }, set: JSON.parse(JSON.stringify(it.set)), _c: keep.get(it.id) || it._c || {} }));
   sel = new Set(s.sel.filter(id => items.some(i => i.id === id)));
   groupNames.clear(); for (const [k, v] of s.groupNames) groupNames.set(k, v);
+  groupMasks.clear(); for (const [k, v] of s.groupMasks || []) groupMasks.set(k, { ...v });
   GLOBAL_IDS.forEach((e, i) => writeEl(e, s.globals[i]));
   drag = null;
   selChanged(); update(true);
@@ -2091,7 +2153,51 @@ for (const b of document.querySelectorAll("#fillTiles button")) b.onclick = () =
 };
 
 // ---------- menus, pen popover, machine dialog, theme, side drawer ----------
-const MENUS = ["addMenu", "genMenu", "alignPop", "penPop", "maskPop"];
+const MENUS = ["addMenu", "genMenu", "alignPop", "penPop", "maskPop", "ctxMenu"];
+function placeAt(m, x, y) { m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, x)) + "px"; m.style.top = Math.max(8, Math.min(innerHeight - m.offsetHeight - 8, y)) + "px"; }
+// selection as one unit: a single item, or exactly one whole group
+function selUnit() {
+  const L = selItems(); if (!L.length) return null;
+  if (L.length === 1) return { it: L[0] };
+  const g = L[0].group;
+  if (g != null && L.every(x => x.group === g) && items.filter(x => x.group === g).length === L.length) return { g };
+  return null;
+}
+function stackMove(top) {
+  const L = items.filter(x => sel.has(x.id)), rest = items.filter(x => !sel.has(x.id));
+  items = top ? [...rest, ...L] : [...L, ...rest]; renderList(); update(false);
+}
+function renameUnit(u) {
+  if (u.it && u.it.group != null && collapsed.has(u.it.group)) { collapsed.delete(u.it.group); renderList(); }
+  const nm = document.querySelector(u.g != null ? `.irow[data-grp="${u.g}"] .nm` : `.irow[data-id="${u.it.id}"] .nm`);
+  if (nm) rename(nm, u.g ?? null, u.it);
+}
+function openCtx(x, y) {
+  const m = $("ctxMenu"), L = selItems(), u = selUnit(); if (!L.length) return;
+  closeMenus(); closePicker(); m.innerHTML = "";
+  const add = (label, fn, key) => { const b = document.createElement("button"); b.innerHTML = label + (key ? `<kbd>${key}</kbd>` : ""); b.onclick = () => { closeMenus(); fn(); }; m.appendChild(b); };
+  const sep = () => { const d = document.createElement("div"); d.className = "msep"; m.appendChild(d); };
+  if (u) { add("Rename…", () => renameUnit(u)); add(u.g != null ? "Mask (whole group)…" : "Mask…", () => openMaskPop(u)); sep(); }
+  const vis = L.every(x => x.visible), lck = L.every(x => x.locked);
+  add(vis ? "Hide" : "Show", () => { for (const x of L) x.visible = !vis; renderList(); update(false); });
+  add(lck ? "Unlock" : "Lock", () => { for (const x of L) x.locked = !lck; renderList(); update(false); });
+  add("Duplicate", duplicate, "Ctrl+D");
+  if (L.length > 1 && !(u && u.g != null)) add("Group", group, "Ctrl+G");
+  if (L.some(x => x.group != null)) add("Ungroup", ungroup, "Ctrl+Shift+G");
+  sep();
+  add("Bring to top", () => stackMove(true)); add("Send to bottom", () => stackMove(false));
+  sep();
+  add("Delete", deleteSel, "Del");
+  m.hidden = false; placeAt(m, x, y);
+}
+cv.addEventListener("contextmenu", e => {
+  if (!vp) return;
+  const it = itemAt(toBed(e)); if (!it) return;
+  e.preventDefault();
+  const ids = it.group != null ? items.filter(x => x.group === it.group).map(x => x.id) : [it.id];
+  if (!ids.some(id => sel.has(id))) { sel = new Set(ids); selChanged(); }
+  openCtx(e.clientX, e.clientY);
+});
 const anyMenuOpen = () => MENUS.some(id => !$(id).hidden) || !!$("pop");
 function closeMenus(keep = []) { for (const id of MENUS) if (!keep.includes(id)) $(id).hidden = true; for (const b of ["addBtn", "mGen", "penBtn", "alignToggle"]) $(b).classList.remove("open"); }
 function openMenu(id, anchor, where, keep = []) {
