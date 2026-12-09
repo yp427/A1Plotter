@@ -136,6 +136,7 @@
   .leg { display:flex; align-items:center; gap:6px; letter-spacing:.06em; }
   .leg i { width:14px; height:0; border-top:1px dashed var(--accent); }
   .leg i.u { height:8px; border:none; background:repeating-linear-gradient(45deg, var(--unr2) 0 2px, var(--unr1) 2px 5px); }
+  .hovertip { position:absolute; z-index:7; pointer-events:none; white-space:nowrap; background:var(--panel); color:var(--warn); border:1px solid var(--warn); border-radius:8px; padding:5px 9px; font:600 12px "JetBrains Mono", monospace; box-shadow:var(--shadow); }
   .floatbar { position:absolute; z-index:6; display:flex; align-items:center; gap:2px; padding:4px; background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); }
   .floatbar button { height:34px; min-width:34px; padding:0 9px; border:none; background:transparent; border-radius:8px; color:var(--text); font-size:13px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:4px; }
   .floatbar button:hover:not(:disabled) { background:var(--panel2); }
@@ -296,10 +297,10 @@
     <button id="centre" data-tip="Centre on the bed" data-tip-pos="above">Centre</button>
     <button id="alignToggle" aria-haspopup="true" data-tip="Align" data-tip-pos="above">Align<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" style="width:10px;height:10px"><path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></button>
   </div>
+  <div class="hovertip" id="reachTip" hidden></div>
   <div class="bottombar">
     <span class="pill" id="zoomLab">100%</span>
     <span class="leg"><i></i>PLOTTING AREA</span>
-    <span class="leg"><i class="u"></i>PEN CAN'T REACH</span>
     <span class="spacer"></span>
     <span id="cursorXY"></span>
   </div>

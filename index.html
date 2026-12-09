@@ -136,6 +136,7 @@
   .leg { display:flex; align-items:center; gap:6px; letter-spacing:.06em; }
   .leg i { width:14px; height:0; border-top:1px dashed var(--accent); }
   .leg i.u { height:8px; border:none; background:repeating-linear-gradient(45deg, var(--unr2) 0 2px, var(--unr1) 2px 5px); }
+  .hovertip { position:absolute; z-index:7; pointer-events:none; white-space:nowrap; background:var(--panel); color:var(--warn); border:1px solid var(--warn); border-radius:8px; padding:5px 9px; font:600 12px "JetBrains Mono", monospace; box-shadow:var(--shadow); }
   .floatbar { position:absolute; z-index:6; display:flex; align-items:center; gap:2px; padding:4px; background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); }
   .floatbar button { height:34px; min-width:34px; padding:0 9px; border:none; background:transparent; border-radius:8px; color:var(--text); font-size:13px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:4px; }
   .floatbar button:hover:not(:disabled) { background:var(--panel2); }
@@ -296,10 +297,10 @@
     <button id="centre" data-tip="Centre on the bed" data-tip-pos="above">Centre</button>
     <button id="alignToggle" aria-haspopup="true" data-tip="Align" data-tip-pos="above">Align<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" style="width:10px;height:10px"><path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></button>
   </div>
+  <div class="hovertip" id="reachTip" hidden></div>
   <div class="bottombar">
     <span class="pill" id="zoomLab">100%</span>
     <span class="leg"><i></i>PLOTTING AREA</span>
-    <span class="leg"><i class="u"></i>PEN CAN'T REACH</span>
     <span class="spacer"></span>
     <span id="cursorXY"></span>
   </div>
@@ -3344,9 +3345,6 @@ function draw(M) {
   if (r.x0 > 0) un.push(rect(0, 0, r.x0, M.bedH));
   if (r.y0 > 0) un.push(rect(0, 0, M.bedW, r.y0));
   for (const u of un) g.fillRect(...u);
-  g.font = "600 11px 'JetBrains Mono', monospace"; g.textAlign = "center";
-  if (r.y1 < M.bedH && (M.bedH - r.y1) * k > 18) { const [x, y] = T({ x: M.bedW / 2, y: (r.y1 + M.bedH) / 2 }); g.fillStyle = C.warn; g.fillText(`PEN CAN'T REACH · BACK ${+(M.bedH - r.y1).toFixed(1)} MM`, x, y + 4); }
-  g.textAlign = "left";
   g.strokeStyle = C.gridMajor; g.lineWidth = 1; g.strokeRect(...rect(0, 0, M.bedW, M.bedH));
   g.strokeStyle = C.accent; g.globalAlpha = 0.75; g.setLineDash([6, 4]); g.strokeRect(...rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1)); g.setLineDash([]); g.globalAlpha = 1;
   const [cx, cy] = T(M.centre); g.strokeStyle = C.accent2; g.globalAlpha = 0.7; g.beginPath(); g.moveTo(cx - 6, cy); g.lineTo(cx + 6, cy); g.moveTo(cx, cy - 6); g.lineTo(cx, cy + 6); g.stroke(); g.globalAlpha = 1;
@@ -4124,7 +4122,7 @@ const endDrag = e => {
   if (!drag) return; const moved = drag.moved; drag = null; if (moved) update(true); else draw(machine()); };
 cv.addEventListener("pointerup", endDrag);
 cv.addEventListener("pointercancel", endDrag);
-cv.addEventListener("pointerleave", () => { $("cursorXY").textContent = ""; });
+cv.addEventListener("pointerleave", () => { $("cursorXY").textContent = ""; $("reachTip").hidden = true; });
 
 // ---------- global settings ----------
 $("preset").onchange = () => { applyPreset(); update(false); };
@@ -4244,9 +4242,20 @@ function movePinch() {
   view.px += s.x - pinch.x; view.py += s.y - pinch.y; pinch.x = s.x; pinch.y = s.y;
   draw(machine());
 }
+// "can't reach" note, shown only while the pointer is over the hatched area
+function reachTip(e, p, M) {
+  const t = $("reachTip"), r = M.reach, onBed = p.x >= 0 && p.y >= 0 && p.x <= M.bedW && p.y <= M.bedH;
+  const side = !onBed || drag || panDrag ? null : p.y > r.y1 ? ["back", M.bedH - r.y1] : p.y < r.y0 ? ["front", r.y0] : p.x > r.x1 ? ["right", M.bedW - r.x1] : p.x < r.x0 ? ["left", r.x0] : null;
+  if (!side) { t.hidden = true; return; }
+  t.textContent = `Pen can't reach here: the ${side[0]} ${+side[1].toFixed(1)} mm of the bed`;
+  t.hidden = false;
+  const rc = cv.getBoundingClientRect(), x = e.clientX - rc.left + 14, y = e.clientY - rc.top + 16;
+  t.style.left = Math.min(x, rc.width - t.offsetWidth - 8) + "px"; t.style.top = Math.min(y, rc.height - t.offsetHeight - 8) + "px";
+}
 function cursorUI(e) {
   if (!vp) return;
   const p = toBed(e), M = machine();
+  reachTip(e, p, M);
   $("cursorXY").textContent = p.x >= 0 && p.y >= 0 && p.x <= M.bedW && p.y <= M.bedH ? `X ${p.x.toFixed(1).padStart(5, " ")}  Y ${p.y.toFixed(1).padStart(5, " ")}` : "";
 }
 

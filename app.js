@@ -447,9 +447,6 @@ function draw(M) {
   if (r.x0 > 0) un.push(rect(0, 0, r.x0, M.bedH));
   if (r.y0 > 0) un.push(rect(0, 0, M.bedW, r.y0));
   for (const u of un) g.fillRect(...u);
-  g.font = "600 11px 'JetBrains Mono', monospace"; g.textAlign = "center";
-  if (r.y1 < M.bedH && (M.bedH - r.y1) * k > 18) { const [x, y] = T({ x: M.bedW / 2, y: (r.y1 + M.bedH) / 2 }); g.fillStyle = C.warn; g.fillText(`PEN CAN'T REACH · BACK ${+(M.bedH - r.y1).toFixed(1)} MM`, x, y + 4); }
-  g.textAlign = "left";
   g.strokeStyle = C.gridMajor; g.lineWidth = 1; g.strokeRect(...rect(0, 0, M.bedW, M.bedH));
   g.strokeStyle = C.accent; g.globalAlpha = 0.75; g.setLineDash([6, 4]); g.strokeRect(...rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1)); g.setLineDash([]); g.globalAlpha = 1;
   const [cx, cy] = T(M.centre); g.strokeStyle = C.accent2; g.globalAlpha = 0.7; g.beginPath(); g.moveTo(cx - 6, cy); g.lineTo(cx + 6, cy); g.moveTo(cx, cy - 6); g.lineTo(cx, cy + 6); g.stroke(); g.globalAlpha = 1;
@@ -1227,7 +1224,7 @@ const endDrag = e => {
   if (!drag) return; const moved = drag.moved; drag = null; if (moved) update(true); else draw(machine()); };
 cv.addEventListener("pointerup", endDrag);
 cv.addEventListener("pointercancel", endDrag);
-cv.addEventListener("pointerleave", () => { $("cursorXY").textContent = ""; });
+cv.addEventListener("pointerleave", () => { $("cursorXY").textContent = ""; $("reachTip").hidden = true; });
 
 // ---------- global settings ----------
 $("preset").onchange = () => { applyPreset(); update(false); };
@@ -1347,9 +1344,20 @@ function movePinch() {
   view.px += s.x - pinch.x; view.py += s.y - pinch.y; pinch.x = s.x; pinch.y = s.y;
   draw(machine());
 }
+// "can't reach" note, shown only while the pointer is over the hatched area
+function reachTip(e, p, M) {
+  const t = $("reachTip"), r = M.reach, onBed = p.x >= 0 && p.y >= 0 && p.x <= M.bedW && p.y <= M.bedH;
+  const side = !onBed || drag || panDrag ? null : p.y > r.y1 ? ["back", M.bedH - r.y1] : p.y < r.y0 ? ["front", r.y0] : p.x > r.x1 ? ["right", M.bedW - r.x1] : p.x < r.x0 ? ["left", r.x0] : null;
+  if (!side) { t.hidden = true; return; }
+  t.textContent = `Pen can't reach here: the ${side[0]} ${+side[1].toFixed(1)} mm of the bed`;
+  t.hidden = false;
+  const rc = cv.getBoundingClientRect(), x = e.clientX - rc.left + 14, y = e.clientY - rc.top + 16;
+  t.style.left = Math.min(x, rc.width - t.offsetWidth - 8) + "px"; t.style.top = Math.min(y, rc.height - t.offsetHeight - 8) + "px";
+}
 function cursorUI(e) {
   if (!vp) return;
   const p = toBed(e), M = machine();
+  reachTip(e, p, M);
   $("cursorXY").textContent = p.x >= 0 && p.y >= 0 && p.x <= M.bedW && p.y <= M.bedH ? `X ${p.x.toFixed(1).padStart(5, " ")}  Y ${p.y.toFixed(1).padStart(5, " ")}` : "";
 }
 
