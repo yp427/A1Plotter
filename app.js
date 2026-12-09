@@ -937,6 +937,19 @@ function loadSvgText(text, name) {
     if (sh.fillLum != null && sh.fillLum < thr && sh.fillHex) cols.set(sh.fillHex, (cols.get(sh.fillHex) || 0) + 1);
     if (sh.strokeLum != null && sh.strokeLum < thr && sh.strokeHex) cols.set(sh.strokeHex, (cols.get(sh.strokeHex) || 0) + 1);
   }
+  // merge near-identical colours (traced or anti-aliased art has dozens of almost-black shades):
+  // the most used colour starts a cluster, every colour within MERGE of a cluster's colour joins it
+  const MERGE = 64, centres = [], toCentre = new Map();
+  for (const [hex] of [...cols].sort((a, c) => c[1] - a[1])) {
+    const v = hexRgb(hex), hit = centres.find(([, cv]) => Math.hypot(v[0] - cv[0], v[1] - cv[1], v[2] - cv[2]) <= MERGE);
+    if (hit) toCentre.set(hex, hit[0]); else { centres.push([hex, v]); toCentre.set(hex, hex); }
+  }
+  if (centres.length < cols.size) {
+    b.base = b.base.map(sh => ({ ...sh, fillHex: toCentre.get(sh.fillHex) || sh.fillHex, strokeHex: toCentre.get(sh.strokeHex) || sh.strokeHex }));
+    const merged = new Map();
+    for (const [hex, n] of cols) merged.set(toCentre.get(hex), (merged.get(toCentre.get(hex)) || 0) + n);
+    cols.clear(); for (const [h, n] of merged) cols.set(h, n);
+  }
   const mk = key => { const it = newItem("svg", key ? `${name.replace(/\.svg$/i, "")} – ${colourName(key)}` : name, { base: b.base, parsed: b.parsed, warnings: b.warnings, colourKey: key || null });
     it.mmPerUnit = b.mmPerUnit; it.origColour = key || "#1d1d1f"; return it; };
   if (cols.size <= 1) { const it = mk(null); if (cols.size === 1) it.origColour = [...cols.keys()][0]; return addItem(it, { fit: true }); }
