@@ -164,7 +164,7 @@
       <label>Tip offset X (mm)<input type="number" id="tipX" step="0.1" value="0"></label>
       <label>Tip offset Y (mm)<input type="number" id="tipY" step="0.1" value="0"></label>
     </div>
-    <div class="tip">Tip offset: where this pen draws compared with the reference pen (BIC ballpoint in the 9 mm holder = 0, 0). X should stay 0 in every holder; Y depends on the holder and the pen's barrel. Measure a new holder or pen with the offset test.</div>
+    <div class="tip">Tip offset: where this pen draws compared with the reference pen (BIC ballpoint in the 9 mm holder = 0, 0). X should stay 0 in every holder; Y depends on the holder and the pen's barrel (Sharpie in the 13 mm holder: 0, −3). Measure a new holder or pen with the holder check.</div>
     <div class="tip">Ballpoints: ink the ball on scrap first; 5–6 sheets underneath help them start.</div>
     <button class="revert" data-revert="penSec">Revert to defaults</button>
   </details>
@@ -1547,6 +1547,7 @@ const Export = (() => {
 const $ = id => document.getElementById(id);
 const PRESETS = {
   fine:   { name: "Fine: ballpoint, pencil, fineliner (9 mm holder)", penW: 0.30, speed: 15, accel: 1500, dwell: 0.2, lift: 30, tipX: 0, tipY: 0 },
+  sharpie13: { name: "Sharpie (13 mm holder)", penW: 1.0, speed: 20, accel: 1500, dwell: 0, lift: 30, tipX: 0, tipY: -3 },
   medium: { name: "Medium: thin Sharpie, thin Crayola (untested)", penW: 0.8, speed: 20, accel: 1500, dwell: 0, lift: 30 },
   broad:  { name: "Broad: Sharpie, Crayola, highlighter (untested)", penW: 2.0, speed: 20, accel: 1500, dwell: 0, lift: 30 },
 };
