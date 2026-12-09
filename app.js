@@ -997,6 +997,11 @@ for (const [k, T] of Object.entries(Gen.TYPES)) {
 }
 function renderGenParams(it) {
   const T = Gen.TYPES[it.set.gType], box = $("genParams"); box.innerHTML = "";
+  const rb = document.createElement("button"); rb.type = "button"; rb.className = "randBtn";
+  rb.innerHTML = '<svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="13" height="13" rx="3"/><g fill="currentColor" stroke="none"><circle cx="6" cy="6" r="1.2"/><circle cx="12" cy="6" r="1.2"/><circle cx="9" cy="9" r="1.2"/><circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/></g></svg>Randomize';
+  rb.dataset.tip = "Roll new settings for this pattern (size stays). Undo goes back.";
+  rb.onclick = () => { it.set.gp = Gen.randomize(it.set.gType, it.set.gp); renderGenParams(it); update(true); };
+  box.appendChild(rb);
   let row = null;
   T.params.forEach((p, i) => {
     if (i % 2 === 0) { row = document.createElement("div"); row.className = "row"; box.appendChild(row); }
@@ -1010,6 +1015,9 @@ function renderGenParams(it) {
   });
   if (T.params.some(p => p.k === "seed")) { const b = document.createElement("button"); b.textContent = "↻ New seed"; b.type = "button"; b.style.marginTop = "8px";
     b.onclick = () => { it.set.gp.seed = 1 + Math.floor(Math.random() * 9999); renderGenParams(it); update(true); }; box.appendChild(b); }
+  const rv = document.createElement("button"); rv.type = "button"; rv.className = "revert"; rv.textContent = "Revert to defaults";
+  rv.onclick = () => { const keep = {}; for (const k of ["size", "w", "h"]) if (it.set.gp[k] !== undefined) keep[k] = it.set.gp[k]; it.set.gp = keep; renderGenParams(it); update(true); };
+  box.appendChild(rv);
 }
 $("gType").onchange = () => { const it = single(); if (!it || it.type !== "gen") return; it.set.gType = $("gType").value; it.set.gp = {}; it.name = Gen.TYPES[it.set.gType].name; renderGenParams(it); renderList(); update(true); centreNew(it); };
 $("addText").onclick = () => { const it = newItem("text", textName("Hello")); it.set.tsize = 10; addItem(it); setTimeout(() => { $("txt").focus(); $("txt").select(); }, 50); };

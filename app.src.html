@@ -98,6 +98,8 @@
   [data-theme=light] .seg button[aria-pressed=true] svg [stroke="#fff"] { stroke: #e3f2f7; }
   .seg2 { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:6px; }
   .seg2 button { font-weight:700; color:var(--mute); }
+  .randBtn { width:100%; margin:4px 0 2px; display:flex; align-items:center; justify-content:center; gap:8px; font-weight:800; color:var(--accent); border-color:var(--accent); background:var(--soft); }
+  .randBtn:hover:not(:disabled) { box-shadow:0 0 12px var(--glow); border-color:var(--accent); }
   .revert { width:100%; margin-top:10px; background:transparent; border:1px dashed var(--line2); color:var(--mute); font-size:13px; font-weight:600; }
   .revert:hover:not(:disabled) { border-color:var(--warn); color:var(--warn); background:var(--warnSoft); }
   .rng { display:grid; grid-template-columns:1fr 58px; gap:6px; align-items:center; }

@@ -184,7 +184,67 @@ const Gen = (() => {
     }
     return [];
   }
-  return { TYPES, make, chain, fitTo };
+  // ---- randomizers: curated ranges that give plottable, good-looking starting points.
+  // Size keys (size, w, h) stay as the user set them; everything else is rolled.
+  const KEEP = ["size", "w", "h"];
+  const RAND = {
+    spiro: (U, I, pick) => {
+      const copies = U() < 0.5 ? 1 : I(4, 14), nMax = copies > 1 ? 9 : 18;
+      let R = 96, r = 52;
+      for (let t = 0; t < 200; t++) { R = I(60, 150); r = I(8, R - 5); const n = r / gcd(R, r); if (n >= 3 && n <= nMax) break; }
+      return { R, r, d: I(35, 130), copies, twist: copies > 1 ? 3 + (Math.min(25, 360 / copies) - 3) * U() : 6, scaleStep: copies > 1 && U() < 0.45 ? 1 + U() * 4 : 0 };
+    },
+    lissa: (U, I, pick) => {
+      let a = 3, b = 4;
+      const harmo = U() < 0.45;
+      for (let t = 0; t < 100; t++) { a = I(1, 7); b = I(1, 7); if (a !== b && gcd(a, b) === 1 && (harmo || Math.max(a, b) >= 3)) break; }
+      // a single loop at phase 0 or 180 folds back on itself into an open curve
+      return { a, b, phase: harmo ? (U() < 0.6 ? pick([0, 30, 45, 60, 90, 120]) : I(0, 359)) : pick([30, 45, 60, 90, 120]) + (U() < 0.4 ? I(-10, 10) : 0), loops: harmo ? I(8, 30) : 1, damp: harmo ? I(35, 85) : 0, drift: harmo ? 0.5 + U() * 5.5 : 0 };
+    },
+    spiral: (U, I, pick, g) => {
+      const R = (g.size ?? 80) / 2, arms = pick([1, 1, 1, 2, 3, 4, 6]), kind = pick(["arch", "arch", "log", "fermat"]);
+      const turns = I(3, Math.max(3, Math.floor(R / (arms * 1.3)))), gap = R / (turns * arms);
+      const wobble = U() < 0.5;
+      return { kind, arms, turns, wob: wobble ? Math.min(10, gap * (0.2 + U() * 1.3)) : 0, wobN: I(3, 24), dir: pick(["cw", "ccw"]) };
+    },
+    flow: (U, I) => ({ gap: 1 + U() * 2.5, scale: I(8, 80), maxLen: I(15, 250), seed: I(1, 9999) }),
+    truchet: (U, I, pick, g) => {
+      const W = (g.cols ?? 12) * (g.cell ?? 8), H = (g.rows ?? 8) * (g.cell ?? 8), cell = 4 + U() * 10;
+      return { cell, cols: Math.min(80, Math.max(1, Math.round(W / cell))), rows: Math.min(80, Math.max(1, Math.round(H / cell))), style: pick(["arcs", "arcs", "diag", "both"]), seed: I(1, 9999) };
+    },
+    surf: (U, I, pick) => {
+      const fn = pick(["ripple", "peaks", "saddle", "terrain", "waves", "dome"]), dirs = pick(["x", "x", "x", "y", "xy", "xy"]);
+      const amp = { ripple: [15, 45], peaks: [20, 50], saddle: [15, 40], terrain: [30, 60], waves: [12, 30], dome: [20, 60] }[fn];
+      const fq = { ripple: [1.5, 4.5], waves: [0.6, 2.5], terrain: [0.6, 2.2] }[fn] || [2, 2];
+      return { fn, dirs, lines: dirs === "xy" ? I(18, 45) : I(25, 70), amp: I(amp[0], amp[1]), freq: fq[0] + U() * (fq[1] - fq[0]), yaw: I(-75, 75), pitch: I(35, 70), persp: I(0, 40), seed: I(1, 9999) };
+    },
+  };
+  // line length per mm² of the pattern's box: above ~1.9 the ink piles up and plots run long, so roll again (up to 8 tries, else the lightest)
+  const MAX_DENSITY = 1.9;
+  function density(type, gp) {
+    const L = make(type, gp); let len = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const l of L) for (let k = 0; k < l.length; k++) { const p = l[k]; x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); if (k) len += Math.hypot(p.x - l[k - 1].x, p.y - l[k - 1].y); }
+    return L.length ? len / Math.max(25, (x1 - x0) * (y1 - y0)) : Infinity;
+  }
+  function randomize(type, g = {}, rnd = Math.random) {
+    let best = null, bd = Infinity;
+    for (let t = 0; t < 8; t++) { const gp = roll(type, g, rnd), d = density(type, gp); if (d <= MAX_DENSITY) return gp; if (d < bd) { bd = d; best = gp; } }
+    return best || { ...g };
+  }
+  function roll(type, g, rnd) {
+    const T = TYPES[type], f = RAND[type]; if (!T || !f) return { ...g };
+    const U = rnd, I = (a, b) => a + Math.floor(U() * (b - a + 1)), pick = A => A[Math.floor(U() * A.length)];
+    const raw = f(U, I, pick, g), out = {};
+    for (const k of KEEP) if (g[k] !== undefined) out[k] = g[k];
+    for (const p of T.params) {
+      if (!(p.k in raw)) continue;
+      let v = raw[p.k];
+      if (!p.opts) { v = Math.round(v / p.step) * p.step; v = +Math.min(p.max, Math.max(p.min, v)).toFixed(4); }
+      out[p.k] = v;
+    }
+    return out;
+  }
+  return { TYPES, make, chain, fitTo, randomize };
 })();
 
 // ---------- STL -> line drawing (Edges: outline + sharp creases; Contours: slices) ----------
