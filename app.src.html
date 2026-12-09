@@ -263,6 +263,13 @@
     .logo small, .stats, #penBtn .sub { display:none; }
     #simRange { width:110px; }
   }
+  #inkCols .icrow { display:flex; align-items:center; gap:8px; margin:5px 0; font-size:13px; }
+  #inkCols .icrow .sw { width:16px; height:16px; border-radius:4px; box-shadow:0 0 0 1px var(--line2); flex-shrink:0; }
+  #inkCols .icrow .lv { color:var(--mute); font-size:12px; }
+  #inkCols .icrow button { margin-left:auto; height:26px; padding:0 10px; font-size:12px; }
+  .pop .shadeOf { margin-top:8px; border-top:1px solid var(--line); padding-top:6px; font-size:12px; color:var(--mute); }
+  .pop .shadeOf button { display:flex; align-items:center; gap:6px; width:100%; margin-top:4px; height:26px; font-size:12px; }
+  .pop .shadeOf button span { width:14px; height:14px; border-radius:3px; }
 </style>
 </head>
 <body>
@@ -387,12 +394,22 @@
     <div class="tip">Drag on the preview to move; drag a handle to resize (Shift flips Uniform). Arrow keys nudge 0.5 mm (Shift: 5 mm). Rotate, mirror, Fit, Centre and Align sit in the bar above the selection. Revert restores the item's own size, no rotation or mirroring, centred.</div>
   </details></div>
     <div class="pane" id="paneDraw" hidden>
+  <details open id="itemPenSec"><summary>Pen</summary>
+    <label>Pen for this item<select data-k="pen" id="itemPen"><option value="">Main pen (top bar)</option></select></label>
+    <div class="tip">Each pen and colour gets its own plate in the exported file, lightest first. Items with the same pen and the same colour share a plate. Send each plate with Print plate in Bambu Studio and swap pens between plates; leave the paper where it is.</div>
+  </details>
   <details open id="imgSec" data-for="image"><summary>Image</summary>
     <label class="check"><input type="checkbox" id="splitOn"> Split by colour</label>
     <div id="splitRows">
       <label>Colours: <b id="splitNVal">auto</b><input type="range" id="splitN" min="1" max="12" step="1" value="6"></label>
       <button type="button" id="splitAuto" class="revert">Back to the detected count</button>
-      <div class="tip">One item per colour, for the whole image. Colours that blend two others along edges join the nearer one. The background colour and light greys and creams start as paper (eye off): turn an eye on to plot that colour.</div>
+      <div class="tip">One item per ink. Colours of one hue that differ in lightness (light red, red, dark red) are shades of one ink: one pen, one plate, extra passes for the darker shades. Colours that blend two others along edges join the nearer one. The background colour and light greys and creams start as paper (eye off): turn an eye on to plot that colour. Hide an ink and its area goes to the nearest ink you plot.</div>
+    </div>
+    <div id="inkRows">
+      <label>Shades<select data-k="shades" id="shades"><option value="1">1 (one pass)</option><option value="2">2</option><option value="3">3</option></select></label>
+      <div class="tip" id="shadesNote"></div>
+      <div id="inkCols"></div>
+      <div class="tip">Each shade past the first adds a pass of the same pen over the darker part, crossing the lines already down. Pass edges blend: hatch lines stop at slightly different darkness. Separate makes a colour its own ink (own item, own plate: give it its own pen). The colour swatch in the list has "Shade of…" to join an ink into another.</div>
     </div>
     <div id="imgPlain">
     <div class="seg2" id="imgMode" style="margin-top:8px"><button data-v="trace" aria-pressed="true">Trace (lines and fills)</button><button data-v="stipple" aria-pressed="false">Stipple (dots)</button></div>

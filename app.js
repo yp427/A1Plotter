@@ -1,12 +1,13 @@
 // ---------- A1 Plotter app: items on the bed -> strokes -> preview and export ----------
 const $ = id => document.getElementById(id);
+// shades: how many values one pen shows by layering passes (Sharpie: 2, from the Dec 9 sphere test; others untested guesses)
 const PRESETS = {
-  fine:   { name: "Fine: ballpoint, pencil, fineliner (9 mm holder)", penW: 0.30, speed: 15, accel: 1500, dwell: 0.2, lift: 30, tipX: 0, tipY: 0 },
-  sharpie13: { name: "Sharpie (13 mm holder)", penW: 1.0, speed: 20, accel: 1500, dwell: 0, lift: 30, tipX: 0, tipY: -3 },
-  medium: { name: "Medium: thin Sharpie, thin Crayola (untested)", penW: 0.8, speed: 20, accel: 1500, dwell: 0, lift: 30 },
-  broad:  { name: "Broad: Sharpie, Crayola, highlighter (untested)", penW: 2.0, speed: 20, accel: 1500, dwell: 0, lift: 30 },
+  fine:   { name: "Fine: ballpoint, pencil, fineliner (9 mm holder)", penW: 0.30, speed: 15, accel: 1500, dwell: 0.2, lift: 30, tipX: 0, tipY: 0, shades: 3 },
+  sharpie13: { name: "Sharpie (13 mm holder)", penW: 1.0, speed: 20, accel: 1500, dwell: 0, lift: 30, tipX: 0, tipY: -3, shades: 2 },
+  medium: { name: "Medium: thin Sharpie, thin Crayola (untested)", penW: 0.8, speed: 20, accel: 1500, dwell: 0, lift: 30, shades: 3 },
+  broad:  { name: "Broad: Sharpie, Crayola, highlighter (untested)", penW: 2.0, speed: 20, accel: 1500, dwell: 0, lift: 30, shades: 2 },
 };
-for (const [k, p] of Object.entries(PRESETS)) $("preset").add(new Option(p.name, k));
+for (const [k, p] of Object.entries(PRESETS)) { $("preset").add(new Option(p.name, k)); $("itemPen").add(new Option(p.name, k)); }
 function applyPreset() { const p = PRESETS[$("preset").value]; for (const k of ["penW", "speed", "accel", "dwell", "lift", "tipX", "tipY"]) if (k in p) $(k).value = p[k]; penUI(); }
 function penUI() { const p = PRESETS[$("preset").value]; $("penName").textContent = p ? p.name.split(/[:(]/)[0].trim() : "Pen"; const w = parseFloat($("penW").value); $("penWLab").textContent = isFinite(w) ? w.toFixed(2) + " mm" : ""; }
 applyPreset();
@@ -25,13 +26,29 @@ function pen() {
   const clear = num("clear");
   return { penW: num("penW"), speed: num("speed"), accel: num("accel"), dwell: num("dwell"), lift: num("lift"), zDraw: Z_DRAW, zUp: Z_DRAW + COMPRESS + clear };
 }
+// an item's pen: the main pen (top bar, editable) or a preset picked for that item
+const penKeyOf = it => (it && it.set.pen && PRESETS[it.set.pen]) ? it.set.pen : "";
+function penFor(it) {
+  const k = penKeyOf(it);
+  if (!k) return pen();
+  const p = PRESETS[k], clear = num("clear");
+  return { penW: p.penW, speed: p.speed, accel: p.accel, dwell: p.dwell, lift: p.lift, zDraw: Z_DRAW, zUp: Z_DRAW + COMPRESS + clear };
+}
+function tipFor(it) { const k = penKeyOf(it); return k ? { x: PRESETS[k].tipX || 0, y: PRESETS[k].tipY || 0 } : { x: num("tipX") || 0, y: num("tipY") || 0 }; }
+function penNameFor(it) { const k = penKeyOf(it) || $("preset").value, p = PRESETS[k]; return p ? p.name.split(/[:]/)[0].trim() : "Pen"; }
+const shadeCap = it => { const p = PRESETS[penKeyOf(it) || $("preset").value]; return p && p.shades ? p.shades : 3; };
+// plotting area for a pen tip (the machine area moves with the tip offset)
+function areaFor(tip) {
+  const bedW = num("bedW"), bedH = num("bedH"), m = num("margin"), offX = num("offX") - tip.x, offY = num("offY") - tip.y;
+  return { x0: Math.max(0, -offX) + m, y0: Math.max(0, -offY) + m, x1: Math.min(bedW, bedW - offX) - m, y1: Math.min(bedH, bedH - offY) - m };
+}
 
 // ---------- colours ----------
 const PALETTE = [["Black", "#1d1d1f"], ["Dark grey", "#55565b"], ["Light grey", "#a7a9ad"], ["Brown", "#7a4b2a"], ["Tan", "#c9a46c"], ["Red", "#d32f2f"], ["Orange", "#f07c1c"], ["Yellow", "#e6c200"],
   ["Light green", "#7cc35a"], ["Dark green", "#1f6b35"], ["Teal", "#13897f"], ["Light blue", "#5aaee6"], ["Dark blue", "#1f3f9c"], ["Purple", "#6c3fa6"], ["Pink", "#ef8fb7"], ["Magenta", "#c2188b"]];
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 // naming only (not in the pen palette): whites and creams, so a paper colour isn't called "Pink"
-const NAME_EXTRA = [["White", "#ffffff"], ["Cream", "#ecdfc4"]];
+const NAME_EXTRA = [["White", "#ffffff"], ["Cream", "#ecdfc4"], ["Dark red", "#8e1414"], ["Light red", "#f46a6a"]];
 function colourName(hex) { const c = hexRgb(hex); let bn = "", bd = Infinity; for (const [n, h] of [...PALETTE, ...NAME_EXTRA]) { const d = hexRgb(h).reduce((s, v, i) => s + (v - c[i]) ** 2, 0); if (d < bd) { bd = d; bn = n; } } return bn; }
 const itemColour = it => it.colour || it.origColour || "#1d1d1f";
 
@@ -82,17 +99,20 @@ function baseOf(it) {
   if (it.type === "svg") return it.src.base;
   if (it.type === "image") {
     const r = it.src.raster;
-    if (it.src.split) return cached(it, "trace", ["split", s.speck, s.smooth].join("|"), () => {
-      // one colour of a colour-split image: trace that colour's pixels (upscaled grid), ink whatever its lightness
-      const S = it.src.split, up = S.up;
-      const loops = Trace.trace(Colours.mask(S, it.src.splitIdx), S.W, S.H, 0.5, s.speck * up * up, 0.75, s.smooth / 100 * 3 * up);
-      it._warn = loops.length ? "" : "Nothing of this colour is bigger than Ignore specks. Lower it.";
-      const w = +(r.W * r.scaleBack).toFixed(2), h = +(r.H * r.scaleBack).toFixed(2);
-      const svg = Trace.toSvg(loops, S.W, S.H, r.scaleBack / up).replace("</svg>", `<path fill="none" stroke="none" d="M0 0H${w}V${h}H0Z"/></svg>`);
-      const b = svgBase(svg).base;
-      b[b.length - 1] = { ...b[b.length - 1], frameOnly: true };
-      return b;
-    });
+    if (it.src.split) {
+      // one ink of a colour-split image: trace the pixels this ink owns (upscaled grid), plus the trap
+      const O = ownerMap(it), trap = trapPx(it);
+      return cached(it, "trace", ["split", O.stamp, trap, s.smooth].join("|"), () => {
+        const S = it.src.split, up = S.up, m = inkMask(it, O, trap);
+        const loops = Trace.trace(m, S.W, S.H, 0.5, 2, 0.75, s.smooth / 100 * 3 * up);
+        it._warn = loops.length ? "" : it.visible ? "Nothing of this ink is bigger than Ignore specks. Lower it." : "";
+        const w = +(r.W * r.scaleBack).toFixed(2), h = +(r.H * r.scaleBack).toFixed(2);
+        const svg = Trace.toSvg(loops, S.W, S.H, r.scaleBack / up).replace("</svg>", `<path fill="none" stroke="none" d="M0 0H${w}V${h}H0Z"/></svg>`);
+        const b = svgBase(svg).base;
+        b[b.length - 1] = { ...b[b.length - 1], frameOnly: true };
+        return b;
+      });
+    }
     if (s.imgMode === "stipple") return cached(it, "frame", "f", () => RECT(r.W * r.scaleBack, r.H * r.scaleBack));
     return cached(it, "trace", [s.thr, s.speck, s.smooth, s.bgOn, s.bgTol, s.bgLargest].join("|"), () => {
       const loops = Trace.trace(imageLum(it), r.W, r.H, s.thr / 100, s.speck, 0.75, s.smooth / 100 * 3);
@@ -159,6 +179,153 @@ function fitScale(w, h, M) {
   const c = M.centre, a = M.area;
   const maxW = 2 * Math.min(c.x - a.x0, a.x1 - c.x), maxH = 2 * Math.min(c.y - a.y0, a.y1 - c.y);
   return Math.min(maxW / w, maxH / h);
+}
+
+// ---------- inks of a colour-split image (Colour Split Plan, decided Dec 9) ----------
+// Every pixel belongs to exactly one item. A hidden ink hands its pixels to the nearest ink being plotted (Lab);
+// hidden paper stays paper. Specks under Ignore specks join their neighbour here, once for the whole image, so
+// what one ink skips no other ink draws over. Cached on the split's token.
+const splitMembers = it => items.filter(x => x.src.splitToken === it.src.splitToken);
+const isPaperItem = it => it.src.inkCols.every(j => it.src.split.colours[j].paper);
+const inkL = it => { const S = it.src.split; let a = 0, n = 0; for (const j of it.src.inkCols) { const c = S.colours[j]; a += Colours.lab(...hexRgb(c.hex))[0] * c.n; n += c.n; } return n ? a / n : 50; };
+let ownStamp = 0;
+function ownerMap(it) {
+  const S = it.src.split, tok = it.src.splitToken, mem = splitMembers(it);
+  const key = mem.map(x => [x.id, x.visible ? 1 : 0, x.src.inkCols.join(".")].join(":")).join("|") + "|" + it.set.speck;
+  if (tok._own && tok._own.key === key) return tok._own;
+  const labs = S.colours.map(c => Colours.lab(...hexRgb(c.hex))), dl = (a, b) => Math.hypot(labs[a][0] - labs[b][0], labs[a][1] - labs[b][1], labs[a][2] - labs[b][2]);
+  const ofCol = new Int16Array(S.colours.length).fill(-1);
+  const plotted = mem.filter(x => x.visible);
+  mem.forEach((x, i) => { for (const j of x.src.inkCols) {
+    if (x.visible) ofCol[j] = i;
+    else if (!isPaperItem(x) && plotted.length) {
+      let b = -1, bd = Infinity;
+      for (const y of plotted) for (const q of y.src.inkCols) { const d = dl(j, q); if (d < bd) { bd = d; b = mem.indexOf(y); } }
+      ofCol[j] = b;
+    }
+  } });
+  const N = S.W * S.H, own = new Int16Array(N);
+  for (let i = 0; i < N; i++) own[i] = ofCol[S.labels[i]];
+  // specks: any patch smaller than Ignore specks joins the owner around it (paper included)
+  const minA = Math.max(0, Math.round(it.set.speck * S.up * S.up));
+  if (minA > 1) {
+    const seen = new Uint8Array(N), stack = [], comp = [], cnt = new Map();
+    for (let s0 = 0; s0 < N; s0++) {
+      if (seen[s0]) continue;
+      const v = own[s0]; comp.length = 0; cnt.clear(); stack.push(s0); seen[s0] = 1;
+      while (stack.length) {
+        const i = stack.pop(); comp.push(i);
+        const x = i % S.W;
+        for (const j of [x > 0 ? i - 1 : -1, x < S.W - 1 ? i + 1 : -1, i >= S.W ? i - S.W : -1, i < N - S.W ? i + S.W : -1]) {
+          if (j < 0) continue;
+          if (own[j] === v) { if (!seen[j]) { seen[j] = 1; stack.push(j); } } else cnt.set(own[j], (cnt.get(own[j]) || 0) + 1);
+        }
+        if (comp.length >= minA) break;
+      }
+      if (comp.length >= minA) { // big enough: mark the rest of the patch seen without collecting
+        while (stack.length) { const i = stack.pop(), x = i % S.W; for (const j of [x > 0 ? i - 1 : -1, x < S.W - 1 ? i + 1 : -1, i >= S.W ? i - S.W : -1, i < N - S.W ? i + S.W : -1]) if (j >= 0 && own[j] === v && !seen[j]) { seen[j] = 1; stack.push(j); } }
+        continue;
+      }
+      let b = v, bn = -1; for (const [o, n] of cnt) if (n > bn) { bn = n; b = o; }
+      for (const i of comp) own[i] = b;
+    }
+  }
+  tok._own = { key, own, ids: mem.map(x => x.id), stamp: ++ownStamp };
+  return tok._own;
+}
+// mm on paper per pixel of the upscaled grid
+const mmPerPx = it => it.src.raster.scaleBack / it.src.split.up * Math.sqrt(Math.abs(it.view.sx * it.view.sy));
+// trap: a lighter ink reaches under the darker inks next to it by half its pen width, so no paper shows between them
+const trapPx = it => Math.max(0, Math.round(penFor(it).penW / 2 / mmPerPx(it)));
+function inkMask(it, O, trap) {
+  const S = it.src.split, N = S.W * S.H, me = O.ids.indexOf(it.id), m = new Float32Array(N).fill(1);
+  for (let i = 0; i < N; i++) if (O.own[i] === me) m[i] = 0;
+  if (trap > 0 && it.visible) {
+    const mem = O.ids.map(byId), L0 = inkL(it), darker = new Uint8Array(mem.length);
+    mem.forEach((x, i) => { darker[i] = x && x.visible && i !== me && !isPaperItem(x) && inkL(x) < L0 ? 1 : 0; });
+    const ok = new Uint8Array(N); for (let i = 0; i < N; i++) ok[i] = m[i] ? 1 : 0;
+    const d2 = Patterns.edt(ok, S.W, S.H), r2 = trap * trap;
+    for (let i = 0; i < N; i++) if (m[i] && O.own[i] >= 0 && darker[O.own[i]] && d2[i] <= r2) m[i] = 0;
+  }
+  return m;
+}
+// ---------- shades: extra passes of the same pen over the darker parts of one ink ----------
+// Levels: the ink's colours, light to dark, grouped into N levels (closest neighbours first). Darkness D on each
+// pixel comes from the image's own lightness, mapped between the level colours, so shades blend: each hatch
+// line of pass k stops at its own threshold around k - 0.5, spread by BLEND levels.
+const SHADE_ANG = [0, 90, 45], SHADE_BLEND = 0.6, GOLD = 0.6180339887;
+function shadeLevels(it) {
+  const S = it.src.split, N = Math.max(1, Math.min(+it.set.shades || 1, it.src.inkCols.length));
+  let lv = it.src.inkCols.map(j => { const c = S.colours[j]; return { L: Colours.lab(...hexRgb(c.hex))[0], n: c.n }; }).sort((a, b) => b.L - a.L);
+  while (lv.length > N) {
+    let bi = 0; for (let i = 1; i < lv.length - 1; i++) if (lv[i].L - lv[i + 1].L < lv[bi].L - lv[bi + 1].L) bi = i;
+    const a = lv[bi], b = lv[bi + 1], n = a.n + b.n;
+    lv.splice(bi, 2, { L: (a.L * a.n + b.L * b.n) / n, n });
+  }
+  return lv.map(l => l.L);
+}
+function rasterL(r) {   // L* of the original image, lightly blurred (radius 1 px)
+  if (r._L) return r._L;
+  const { W, H, rgb } = r, L = new Float32Array(W * H), out = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) L[i] = Colours.lab(rgb[4 * i], rgb[4 * i + 1], rgb[4 * i + 2])[0];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let a = 0, n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < W && yy < H) { a += L[yy * W + xx]; n++; } }
+    out[y * W + x] = a / n;
+  }
+  return (r._L = out);
+}
+// bed (pen mm) -> upscaled image pixel, from the item's frame (SVG path M0 0 H w V h H0 Z: corners in that order)
+function pxAffine(it) {
+  const S = it.src.split, W = S.W, H = S.H;
+  const frame = baseOf(it).find(sh => sh.frameOnly), F = placeShapes(it, [frame]).shapes[0].rings[0].pts;
+  const p0 = F[0], ex = { x: (F[1].x - p0.x) / W, y: (F[1].y - p0.y) / W }, ey = { x: (F[3].x - p0.x) / H, y: (F[3].y - p0.y) / H };
+  const det = ex.x * ey.y - ex.y * ey.x;
+  return { F, toPx: (x, y) => { const dx = x - p0.x, dy = y - p0.y; return [(dx * ey.y - dy * ey.x) / det, (ex.x * dy - ex.y * dx) / det]; } };
+}
+// a lighter ink draws no outline where it lies under a darker ink being plotted (its trap reaches there)
+function dropHiddenEdges(it, strokes) {
+  const O = ownerMap(it), S = it.src.split, mem = O.ids.map(byId), L0 = inkL(it);
+  const darker = mem.map(x => !!(x && x.visible && x !== it && !isPaperItem(x) && inkL(x) < L0));
+  if (!darker.some(Boolean)) return strokes;
+  const { toPx } = pxAffine(it), R = { bb: { x0: -1e9, y0: -1e9, x1: 1e9, y1: 1e9 },
+    inside: (x, y) => { const [px, py] = toPx(x, y), ix = Math.floor(px), iy = Math.floor(py); if (ix < 0 || iy < 0 || ix >= S.W || iy >= S.H) return false; const o = O.own[iy * S.W + ix]; return o >= 0 && darker[o]; } };
+  const lines = strokes.filter(st => st.kind === "line"), rest = strokes.filter(st => st.kind !== "line");
+  return [...rest, ...clipRegion(lines, R, false)];
+}
+function shadeStrokes(it, P) {
+  const Lc = shadeLevels(it), N = Lc.length;
+  if (N < 2 || !it.visible) return [];
+  const S = it.src.split, r = it.src.raster, O = ownerMap(it), me = O.ids.indexOf(it.id), W = S.W, H = S.H, up = S.up;
+  const { F, toPx } = pxAffine(it);
+  // inside distance (px) for the inset, darkness per pixel
+  const ok = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) ok[i] = O.own[i] === me ? 1 : 0;
+  const d2 = Patterns.edt(ok, W, H);   // squared distance to the nearest pixel outside the ink
+  const insetPx = P.penW * Math.max(0.5, +it.set.insetW || 0.5) / mmPerPx(it), in2 = insetPx * insetPx;
+  const Lr = rasterL(r), D = L => { if (L >= Lc[0]) return 0; if (L <= Lc[N - 1]) return N - 1; let i = 0; while (L < Lc[i + 1]) i++; return i + (Lc[i] - L) / (Lc[i] - Lc[i + 1]); };
+  const xs = F.slice(0, 4).map(p => p.x), ys = F.slice(0, 4).map(p => p.y), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const R = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + 1;
+  const sp = P.penW * Math.max(0.5, +it.set.density || 1), step = Math.min(0.1, P.penW / 4), minRun = 0.8 * P.penW, out = [];
+  for (let k = 1; k < N; k++) {
+    const a = (+it.set.angle + SHADE_ANG[k % 3] + (k >= 3 ? 22.5 : 0)) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+    const count = Math.floor(2 * R / sp) + 1, n0 = -(count - 1) / 2 * sp, steps = Math.ceil(2 * R / step);
+    for (let li = 0; li < count; li++) {
+      const nv = n0 + li * sp, t = k - 0.5 + (((li * GOLD + k * 0.37) % 1) - 0.5) * SHADE_BLEND, runs = [];
+      let cur = null;
+      for (let q = 0; q <= steps; q++) {
+        const dv = -R + q * step, x = cx + dv * ca - nv * sa, y = cy + dv * sa + nv * ca, [px, py] = toPx(x, y), ix = Math.floor(px), iy = Math.floor(py);
+        let on = false;
+        if (ix >= 0 && iy >= 0 && ix < W && iy < H) { const i = iy * W + ix; if (ok[i] && d2[i] >= in2) on = D(Lr[Math.min(r.H - 1, Math.floor(iy / up)) * r.W + Math.min(r.W - 1, Math.floor(ix / up))]) > t; }
+        if (on) { if (cur) cur[1] = { x, y }; else cur = [{ x, y }, { x, y }]; }
+        else if (cur) { runs.push(cur); cur = null; }
+      }
+      if (cur) runs.push(cur);
+      const keep = runs.filter(rn => Math.hypot(rn[1].x - rn[0].x, rn[1].y - rn[0].y) >= minRun);
+      if (li % 2) keep.reverse().forEach(rn => rn.reverse());
+      for (const rn of keep) out.push({ pts: rn, closed: false, kind: "fill", pass: k + 1 });
+    }
+  }
+  return out;
 }
 
 // ---------- shapes -> ink / paper, single lines, closed gaps ----------
@@ -269,12 +436,13 @@ function fillSettings(it, P) {
 // strokes of one item (pen coordinates), cached on everything that shapes them
 function strokesOf(it, P, start) {
   const set = Object.fromEntries(Object.entries(it.set).filter(([k]) => !/^(mask|halo)/.test(k)));
-  const key = JSON.stringify([set, it.view, P.penW, start, it.src.colourKey || "", [...TextEngine.fonts.keys()]]);
+  const key = JSON.stringify([set, it.view, P.penW, start, it.src.colourKey || "", it.visible, [...TextEngine.fonts.keys()]]);
   return cached(it, "strokes", key + "|" + idOfBase(it), () => {
     if (effMode(it) === "image:stipple") return stippleStrokes(it, P);
     const pl = placeShapes(it, prepared(it));
     if (it.type === "gen" || it.type === "stl") return Fill.build(pl.shapes, { pattern: "none", penW: P.penW, density: 1, angle: 0, insetW: 0, outline: true, connect: false }, start);
-    return Fill.build(withLines(it, pl.shapes, P), fillSettings(it, P), start);
+    const st = Fill.build(withLines(it, pl.shapes, P), fillSettings(it, P), start);
+    return it.src.split ? dropHiddenEdges(it, st).concat(shadeStrokes(it, P)) : st;
   });
 }
 let baseIds = new WeakMap(), baseSeq = 1;
@@ -456,7 +624,7 @@ function compute() {
   const per = [];
   for (const it of vis) {
     let st = [];
-    try { st = strokesOf(it, P, start); it._err = ""; } catch (e) { it._err = e.message; console.error(e); }
+    try { st = strokesOf(it, penFor(it), start); it._err = ""; } catch (e) { it._err = e.message; console.error(e); }
     per.push({ it, strokes: st });
   }
   // halos and masks: each one cuts the items below it, working down from the top of the list
@@ -464,13 +632,13 @@ function compute() {
   for (let i = per.length - 1; i >= 0; i--) {
     const it = per[i].it;
     if (it.set.haloOn && per[i].strokes.length) {
-      const h = haloOf(it, per[i].strokes, P);
+      const h = haloOf(it, per[i].strokes, penFor(it));
       if (h) { for (let j = 0; j < i; j++) per[j].strokes = clipOut(per[j].strokes, h); per[i].edge = h.edge; }
     }
     it._maskNote = "";
     if (it.set.maskOn && per[i].own.length) {
       let m = null;
-      try { m = maskOf(it, per[i].own, P); } catch (e) { console.error(e); }
+      try { m = maskOf(it, per[i].own, penFor(it)); } catch (e) { console.error(e); }
       if (!m) { it._maskNote = "This item has no shape to mask with."; continue; }
       const win = it.set.maskMode === "window";
       for (let j = 0; j < i; j++) per[j].strokes = clipRegion(per[j].strokes, m, win);
@@ -497,7 +665,14 @@ function stats(M) {
   $("sLifts").textContent = S.lifts.toLocaleString();
   const m = Math.round(S.seconds / 60);
   $("sTime").textContent = S.seconds < 90 ? `${Math.round(S.seconds)} s` : m < 120 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
-  const a = M.area, out = x0 < a.x0 - 1e-6 || y0 < a.y0 - 1e-6 || x1 > a.x1 + 1e-6 || y1 > a.y1 + 1e-6;
+  // each item is checked against the area of its own pen (the area moves with the pen's tip offset)
+  let out = false;
+  for (const part of result.parts) {
+    if (!part.strokes.length) continue;
+    const a = areaFor(tipFor(part.it));
+    for (const st of part.strokes) for (const p of st.pts) if (p.x < a.x0 - 1e-6 || p.y < a.y0 - 1e-6 || p.x > a.x1 + 1e-6 || p.y > a.y1 + 1e-6) { out = true; break; }
+    if (out) break;
+  }
   const chk = plotChecks(S0, P, S.seconds);
   $("sStatus").textContent = out ? "Outside area" : chk.label || "Ready";
   $("sStatus").dataset.tip = out ? "Part of the drawing is outside the plotting area: export blocked" : chk.tip || "Inside the plotting area";
@@ -515,7 +690,8 @@ const LIMITS = { coverFine: 2.6, coverMarker: 1.6, markerW: 0.6, longH: 3, veryL
 const fmtDur = sec => { const m = Math.round(sec / 60); return m < 120 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 function plotChecks(strokes, P, seconds) {
   const lim = P.penW >= LIMITS.markerW ? LIMITS.coverMarker : LIMITS.coverFine;
-  const cov = Fill.coverage(strokes, P.penW, 3), hot = cov.max > lim ? cov.cellsOver(lim) : [];
+  // shade passes (pass 2+) are layering on purpose, capped by the pen's shade count: they don't count as heavy ink
+  const cov = Fill.coverage(strokes.filter(st => !st.pass), P.penW, 3), hot = cov.max > lim ? cov.cellsOver(lim) : [];
   const long = seconds > LIMITS.longH * 3600, veryLong = seconds > LIMITS.veryLongH * 3600;
   const tips = [];
   if (hot.length) tips.push(`Heavy ink: up to ${cov.max.toFixed(1)} layers in one spot (limit ${lim} for a ${P.penW} mm pen), marked on the preview. It can soak through or tear the paper: lower the fill density or passes, or scale a pattern up.`);
@@ -938,7 +1114,16 @@ function openPicker(it, anchor) {
   orig.onclick = () => { setColour(it, null); };
   const grid = document.createElement("div"); grid.className = "grid";
   for (const [n, h] of PALETTE) { const b = document.createElement("button"); b.title = n; b.style.background = h; if (it.colour === h) b.className = "cur"; b.onclick = () => setColour(it, h); grid.appendChild(b); }
-  pop.append(orig, grid); document.body.appendChild(pop);
+  pop.append(orig, grid);
+  if (it.src && it.src.split && !isPaperItem(it)) {
+    const others = splitMembers(it).filter(x => x !== it && !isPaperItem(x));
+    if (others.length) {
+      const sec = document.createElement("div"); sec.className = "shadeOf"; sec.textContent = "Shade of… (same pen, one plate)";
+      for (const o of others) { const b = document.createElement("button"); b.innerHTML = `<span style="background:${shownColour(itemColour(o))}"></span>${o.name.split(" – ").pop()}`; b.onclick = () => joinInk(it, o); sec.appendChild(b); }
+      pop.appendChild(sec);
+    }
+  }
+  document.body.appendChild(pop);
   const r = anchor.getBoundingClientRect(); pop.style.left = Math.min(r.left, innerWidth - 190) + "px"; pop.style.top = Math.min(r.bottom + 4, innerHeight - 200) + "px";
   popItem = it;
   setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
@@ -1023,6 +1208,24 @@ function sectionUI0() {
     $("splitOn").checked = sp; $("splitRows").hidden = !sp; $("imgPlain").hidden = sp;
     if (sp) { const S = it.src.split; $("splitN").max = S.max; $("splitN").value = S.colours.length;
       $("splitNVal").textContent = S.colours.length + (S.count ? ` (detected ${S.auto})` : " (detected)"); $("splitAuto").hidden = !S.count; }
+    $("inkRows").hidden = !sp || isPaperItem(it);
+    if (sp && !isPaperItem(it)) inkUI(it);
+  }
+}
+// the selected ink: shade count, its colours with Separate buttons
+function inkUI(it) {
+  const S = it.src.split, n = it.src.inkCols.length, cap = shadeCap(it), sh = Math.min(+it.set.shades || 1, n);
+  for (const o of $("shades").options) { o.disabled = +o.value > n; o.hidden = +o.value > Math.max(n, 1); }
+  $("shades").value = String(sh);
+  $("shadesNote").textContent = n < 2 ? "One colour in this ink: one pass." :
+    `${n} colours in this ink. ${penNameFor(it)} shows about ${cap} shade${cap > 1 ? "s" : ""}${sh > cap ? ": the extra pass may not look darker." : "."}`;
+  const box = $("inkCols"); box.innerHTML = "";
+  const tot = it.src.inkCols.reduce((a, j) => a + S.colours[j].n, 0) || 1;
+  for (const j of it.src.inkCols) {
+    const c = S.colours[j], row = document.createElement("div"); row.className = "icrow";
+    row.innerHTML = `<span class="sw" style="background:${c.hex}"></span><span>${colourName(c.hex)}</span><span class="lv">${Math.round(c.n / tot * 100)}%</span>`;
+    if (n > 1) { const b = document.createElement("button"); b.type = "button"; b.textContent = "Separate"; b.title = "Make this colour its own ink: own item and plate"; b.onclick = () => separateColour(it, j); row.appendChild(b); }
+    box.appendChild(row);
   }
 }
 function notesUI() {
@@ -1060,6 +1263,8 @@ for (const e of KEYED) {
     let v = readEl(e);
     if (e.type === "number" && !isFinite(v)) return;
     it.set[e.dataset.k] = v;
+    // Ignore specks on a colour-split image works on the whole image (one shared cleanup), so every ink gets it
+    if (e.dataset.k === "speck" && it.src.splitToken) for (const x of splitMembers(it)) x.set.speck = v;
     if (e.dataset.k === "maskOn") renderList();
     if (e.id === "thin") $("thinNum").value = v;
     if (e.id === "txt") it.name = textName(v), renderListSoon();
@@ -1176,7 +1381,7 @@ async function loadImage(f) {
   const ink = S ? S.colours.filter(c => !c.paper) : [];
   if (ink.length >= 2 && ink.some(c => Colours.chroma(c.hex) > 20)) {
     const list = splitItems(raster, f.name, 0, [], S), g = nextGroup++;
-    groupNames.set(g, `${stripExt(f.name)} (${list.length} colours)`);
+    groupNames.set(g, `${stripExt(f.name)} (${list.length} inks)`);
     const M = machine(), b0 = baseBox(list[0]), kk = Math.floor(fitScale(b0.w, b0.h, M) * 1000) / 1000;
     for (const it of list) { it.group = g; it.view.sx = it.view.sy = kk; it.view.cx = M.centre.x; it.view.cy = M.centre.y; items.push(it); }
     sel = new Set(list.map(i => i.id)); selChanged(); update(true);
@@ -1206,21 +1411,58 @@ function splitAnalysis(r) {
 }
 const stripExt = n => n.replace(/\.(png|jpe?g|webp|gif|bmp)$/i, "");
 const labD = (a, b) => { const p = Colours.lab(...hexRgb(a)), q = Colours.lab(...hexRgb(b)); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
-// count 0 = detected count. old = the items being replaced: each new colour keeps the settings of the nearest old colour.
+// count 0 = detected count. old = the items being replaced: each new ink keeps the settings of the nearest old one.
+// One item per ink (Colours.inks): colours of one hue are shades of one pen. List order = plot order: lightest first.
 function splitItems(r, name, count, old = [], S = null) {
   S = S || Colours.split(splitAnalysis(r), count); S.count = count || 0;
-  const token = {}, sum = h => hexRgb(h).reduce((a, v) => a + v, 0);
-  // list order = plot order: lightest first, darkest (the outline) last, like multi-colour SVGs
-  const order = S.colours.map((_, j) => j).sort((a, b) => sum(S.colours[b].hex) - sum(S.colours[a].hex));
-  return order.map(j => {
-    const c = S.colours[j];
-    const it = newItem("image", `${stripExt(name)} – ${colourName(c.hex)}${c.paper ? " (paper)" : ""}`, { raster: r, split: S, splitIdx: j, splitToken: token, baseName: name });
-    it.mmPerUnit = 25.4 / 96; it.origColour = c.hex; it.visible = !c.paper;
-    const m = old.length ? old.reduce((b, o) => labD(o.origColour, c.hex) < labD(b.origColour, c.hex) ? o : b) : null;
-    if (m) { it.set = JSON.parse(JSON.stringify(m.set)); if (m.src.split && labD(m.origColour, c.hex) < 20) { it.visible = m.visible; it.colour = m.colour; it.locked = m.locked; } }
-    it.set.imgMode = "trace";
-    return it;
-  });
+  const token = {};
+  return Colours.inks(S).map(ink => makeInkItem(r, name, S, token, ink.cols, old));
+}
+function inkName(name, S, cols) {
+  const main = cols.reduce((b, j) => S.colours[j].n > S.colours[b].n ? j : b, cols[0]);
+  return `${stripExt(name)} – ${colourName(S.colours[main].hex)}${cols.every(j => S.colours[j].paper) ? " (paper)" : ""}`;
+}
+function makeInkItem(r, name, S, token, cols, old = []) {
+  const main = cols.reduce((b, j) => S.colours[j].n > S.colours[b].n ? j : b, cols[0]), c = S.colours[main];
+  const it = newItem("image", inkName(name, S, cols), { raster: r, split: S, inkCols: cols, splitToken: token, baseName: name });
+  it.mmPerUnit = 25.4 / 96; it.origColour = c.hex; it.visible = !cols.every(j => S.colours[j].paper);
+  const m = old.length ? old.reduce((b, o) => labD(o.origColour, c.hex) < labD(b.origColour, c.hex) ? o : b) : null;
+  if (m) { it.set = JSON.parse(JSON.stringify(m.set)); if (m.src.split && labD(m.origColour, c.hex) < 20) { it.visible = m.visible; it.colour = m.colour; it.locked = m.locked; } }
+  it.set.imgMode = "trace";
+  const cap = Math.min(cols.length, 3);
+  it.set.shades = String(m && m.src.split ? Math.min(cap, Math.max(1, +m.set.shades || 1)) : Math.min(cap, shadeCap(it)));
+  return it;
+}
+function inkGroupName(it) {
+  const g = it.group; if (g == null) return;
+  const n = items.filter(x => x.group === g).length, cur = groupNames.get(g);
+  if (!cur || /\(\d+ (colours|inks)\)$/.test(cur)) groupNames.set(g, `${stripExt(it.src.baseName || it.name)} (${n} inks)`);
+}
+// Separate: one colour of an ink becomes its own ink (own item, own plate)
+function separateColour(it, j) {
+  const S = it.src.split, rest = it.src.inkCols.filter(q => q !== j);
+  if (!rest.length) return;
+  const name = it.src.baseName || it.name;
+  const lone = makeInkItem(it.src.raster, name, S, it.src.splitToken, [j], [it]);
+  lone.visible = true; lone.colour = null; lone.group = it.group; lone.view = { ...it.view };
+  lone.set.shades = "1";
+  it.src = { ...it.src, inkCols: rest }; it._c = {};
+  const main = rest.reduce((b, q) => S.colours[q].n > S.colours[b].n ? q : b, rest[0]);
+  it.origColour = S.colours[main].hex; it.name = inkName(name, S, rest);
+  it.set.shades = String(Math.max(1, Math.min(+it.set.shades || 1, rest.length)));
+  // darker colour goes above in the list (plots later)
+  const at = items.indexOf(it);
+  items.splice(Colours.lab(...hexRgb(S.colours[j].hex))[0] < inkL(it) ? at + 1 : at, 0, lone);
+  inkGroupName(it); sel = new Set([lone.id]); selChanged(); update(true);
+}
+// Shade of: an ink joins another ink as shades of the same pen
+function joinInk(it, target) {
+  const S = target.src.split, cols = [...target.src.inkCols, ...it.src.inkCols].sort((a, b) => Colours.lab(...hexRgb(S.colours[b].hex))[0] - Colours.lab(...hexRgb(S.colours[a].hex))[0]);
+  target.src = { ...target.src, inkCols: cols }; target._c = {};
+  target.name = inkName(target.src.baseName || target.name, S, cols); target.visible = true;
+  target.set.shades = String(Math.min(cols.length, 3, Math.max(+target.set.shades || 1, shadeCap(target))));
+  items = items.filter(x => x !== it);
+  inkGroupName(target); sel = new Set([target.id]); closePicker(); selChanged(); update(true);
 }
 // count: null = split off (one item traced on brightness), 0 = detected count, n = that many colours
 function resplit(it, count) {
@@ -1235,7 +1477,7 @@ function resplit(it, count) {
   } else list = splitItems(it.src.raster, name, count, old);
   items = items.filter(x => !old.includes(x));
   const g = list.length > 1 ? (g0 ?? nextGroup++) : null;
-  if (g != null && (!groupNames.has(g) || /\(\d+ colours\)$/.test(groupNames.get(g)))) groupNames.set(g, `${stripExt(name)} (${list.length} colours)`);
+  if (g != null && (!groupNames.has(g) || /\(\d+ (colours|inks)\)$/.test(groupNames.get(g)))) groupNames.set(g, `${stripExt(name)} (${list.length} inks)`);
   for (const x of list) { x.view = { ...view }; x.group = g; }
   items.splice(at, 0, ...list);
   // keep one item selected (the same colour, or the nearest) so the Image settings stay in view
@@ -1384,7 +1626,8 @@ function exportUI() {
   const blocked = !!window.__exportBlocked && result.strokes.length > 0;
   $("exportBtn").disabled = !result.strokes.length;
   $("exportBtn").classList.toggle("blocked", blocked);
-  $("exportBtn").dataset.tip = !items.length ? "Load a drawing to export" : window.__exportBlocked ? "Part of the drawing is outside the plotting area" : "Build the file for Bambu Studio";
+  const nPl = result.strokes.length ? plateList().length : 0;
+  $("exportBtn").dataset.tip = !items.length ? "Load a drawing to export" : window.__exportBlocked ? "Part of the drawing is outside the plotting area" : nPl > 1 ? `Build the file for Bambu Studio: ${nPl} plates, one per pen and colour` : "Build the file for Bambu Studio";
   $("exportBtn").dataset.tipPos = "below";
 }
 function baseName() {
@@ -1409,11 +1652,24 @@ function download(blob, fname) {
   document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 10000);
 }
+// plates: one per pen and colour, in list order (lightest first for colour splits). Same pen and same colour share a plate.
+function plateList() {
+  const plates = [], byKey = new Map();
+  for (const part of result.parts) {
+    if (!part.strokes.length) continue;
+    const it = part.it, col = itemColour(it).toLowerCase(), key = penKeyOf(it) + "|" + col;
+    let pl = byKey.get(key);
+    if (!pl) { const tip = tipFor(it); pl = { key, items: [], strokes: [], pen: penFor(it), tip, area: areaFor(tip), colour: col, penName: penNameFor(it) }; byKey.set(key, pl); plates.push(pl); }
+    pl.items.push(it); pl.strokes.push(...part.strokes);
+  }
+  plates.forEach((pl, i) => { pl.name = plates.length > 1 ? `${i + 1} ${colourName(pl.colour)} - ${pl.penName}` : baseName(); });
+  return plates;
+}
 function exportOptions() {
-  const M = machine(), name = baseName();
-  // single plate for now: a tap dot is a 2-point stroke on one spot
+  const M = machine();
+  // a tap dot is a 2-point stroke on one spot
   return { title: "A1 Plotter export", machine: { centre: M.centre, offX: M.machOffX, offY: M.machOffY, area: M.area },
-    print: { placement: $("placement").checked }, plates: [{ name, strokes: result.strokes, pen: pen(), tip: M.tip }] };
+    print: { placement: $("placement").checked }, plates: plateList() };
 }
 // short-lived note under the top bar; editing clears it too
 let noteT = null;
@@ -1429,12 +1685,12 @@ $("exportBtn").onclick = async () => {
   const btn = $("exportBtn"); btn.disabled = true; $("exportLab").textContent = "Building…";
   $("expWarn").textContent = "";
   try {
-    const opts = exportOptions(), fname = opts.plates[0].name + ".gcode.3mf";
+    const opts = exportOptions(), fname = baseName() + ".gcode.3mf";
     const { blob, plates } = await Export.build(opts, thumbPng);
     download(blob, fname);
-    const s = plates[0].stats;
     $("exportLab").textContent = "Export .gcode.3mf"; exportUI();
-    flashNote(`Saved ${fname} (${(blob.size / 1024).toFixed(0)} KB): ${s.lifts.toLocaleString()} pen lifts, about ${Math.max(1, Math.round(s.tTotal / 60))} min including homing.`, 8000);
+    if (plates.length === 1) { const s = plates[0].stats; flashNote(`Saved ${fname} (${(blob.size / 1024).toFixed(0)} KB): ${s.lifts.toLocaleString()} pen lifts, about ${Math.max(1, Math.round(s.tTotal / 60))} min including homing.`, 8000); }
+    else flashNote(`Saved ${fname}: ${plates.length} plates. ${opts.plates.map((p, i) => `${p.name} (~${Math.max(1, Math.round(plates[i].stats.tTotal / 60))} min)`).join(", ")}. In Studio: Print plate on each one in order, swap pens between, keep the paper in place.`, 15000);
   } catch (e) {
     $("exportLab").textContent = "Export .gcode.3mf"; exportUI();
     $("expWarn").textContent = "Export failed: " + e.message;

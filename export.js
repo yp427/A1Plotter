@@ -61,7 +61,8 @@ const Export = (() => {
     const ce = find("; close powerlost recovery", fl), ee = find("; EXECUTABLE_BLOCK_END", ce);
     TPL = { entries, head: g.slice(0, fl), tail: g.slice(ce, ee + 1), after: g.slice(ee + 1),
             sliceInfo: await text("Metadata/slice_info.config"), modelSettings: await text("Metadata/model_settings.config"),
-            plateJson: JSON.parse(await text("Metadata/plate_1.json")) };
+            plateJson: JSON.parse(await text("Metadata/plate_1.json")),
+            rels: await text("Metadata/_rels/model_settings.config.rels"), fseq: JSON.parse(await text("Metadata/filament_sequence.json")) };
     return TPL;
   }
 
@@ -69,16 +70,19 @@ const Export = (() => {
   // plate: { name, strokes:[{pts:[{x,y}]}], pen:{speed, accel, dwell, lift, zUp, zDraw, penW}, tip:{x,y} }
   // m: { centre:{x,y}, offX, offY, area:{x0,y0,x1,y1} }   (offX/offY: machine pen offset, without the tip)
   // pr: { placement:bool }
-  const Z_FIRST = 10, Z_SAFE = 15, TRAVEL = 100, PLACE_F = 1800;
+  // MARK_E: files with 2+ plates put a tiny E on the pen-up placement trace (0.0001 mm per side, cold nozzle, well
+  // under one extruder step) so Studio sees each plate's drawing area on its own plate; without it plates 2+ turn
+  // red and Print plate greys out (found Dec 6, confirmed with 2- and 4-plate test files).
+  const Z_FIRST = 10, Z_SAFE = 15, TRAVEL = 100, PLACE_F = 1800, MARK_E = 0.0001;
   function bboxOf(strokes) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const s of strokes) for (const p of s.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
     return [x0, y0, x1, y1];
   }
-  function gcodeFor(T, plate, m, pr, title) {
+  function gcodeFor(T, plate, m, pr, title, multi = false) {
     const P = plate.pen, tip = plate.tip || { x: 0, y: 0 }, strokes = plate.strokes.filter(s => s.pts.length > 1);
     if (!strokes.length) throw new Error(`Plate "${plate.name}" has nothing to draw.`);
-    const bbox = bboxOf(strokes), a = m.area;
+    const bbox = bboxOf(strokes), a = plate.area || m.area;
     if (bbox[0] < a.x0 - 1e-6 || bbox[1] < a.y0 - 1e-6 || bbox[2] > a.x1 + 1e-6 || bbox[3] > a.y1 + 1e-6)
       throw new Error(`Plate "${plate.name}" is outside the plotting area.`);
     const gx = m.centre.x - m.offX + tip.x, gy = m.centre.y - m.offY + tip.y;      // pen coords at the bed centre
@@ -89,7 +93,13 @@ const Export = (() => {
       `G92 X${t3(gx)} Y${t3(gy)} ; pen offset incl. this pen's tip offset`, "M104 S0", "M400"];
     // no pen-insert wait: the pen stays in its sliding holder the whole time (Dec 9)
     d.push(`M204 S${Math.round(P.accel)}`, `G1 Z${Z_FIRST} F${ZF}`, "", "; FEATURE: Outer wall", `; LINE_WIDTH: ${t3(P.penW)}`);
-    if (pr.placement) {
+    if (multi) {
+      // multi-plate file: the pen-up trace always runs and carries the tiny E (Print plate on plates 2+)
+      d.push("; placement check: pen-up trace of the drawing's bounding box", `G1 X${f3(bbox[0])} Y${f3(bbox[1])} F${TRAVEL * 60}`,
+        "; tiny E on the pen-up trace so Studio sees this plate's drawing area (Print plate on plate 2+)");
+      for (const [x, y] of [[bbox[2], bbox[1]], [bbox[2], bbox[3]], [bbox[0], bbox[3]], [bbox[0], bbox[1]]]) d.push(`G1 X${f3(x)} Y${f3(y)} E${MARK_E} F${PLACE_F}`);
+      d.push(pr.placement ? "G4 S2" : "", "");
+    } else if (pr.placement) {
       d.push("; placement check: pen-up trace of the drawing's bounding box");
       for (const [x, y] of [[bbox[0], bbox[1]], [bbox[2], bbox[1]], [bbox[2], bbox[3]], [bbox[0], bbox[3]], [bbox[0], bbox[1]]]) d.push(`G1 X${f3(x)} Y${f3(y)} F${PLACE_F}`);
       d.push("G4 S2", "");
@@ -167,10 +177,10 @@ const Export = (() => {
   async function build(opts, thumb) {
     const T = await template(), when = dosTime();
     const plateSi = /  <plate>[\s\S]*?<\/plate>\n/.exec(T.sliceInfo)[0], plateMs = /  <plate>[\s\S]*?<\/plate>\n/.exec(T.modelSettings)[0];
-    const files = new Map(), siPlates = [], msPlates = [], results = [];
+    const files = new Map(), siPlates = [], msPlates = [], results = [], multi = opts.plates.length > 1;
     for (let k = 0; k < opts.plates.length; k++) {
       const n = k + 1, pl = opts.plates[k];
-      const g = gcodeFor(T, pl, opts.machine, opts.print, `${opts.title}, plate ${n}: ${pl.name}`);
+      const g = gcodeFor(T, pl, opts.machine, opts.print, `${opts.title}, plate ${n}: ${pl.name}`, multi);
       results.push(g);
       const gb = enc.encode(g.text);
       files.set(`Metadata/plate_${n}.gcode`, gb);
@@ -196,6 +206,13 @@ const Export = (() => {
         .replace('key="plater_name" value=""', `key="plater_name" value="${safe}"`)
         .replace(/plate(_no_light)?_1/g, s => s.slice(0, -1) + n).replace("top_1.png", `top_${n}.png`).replace("pick_1.png", `pick_${n}.png`);
       msPlates.push(q);
+    }
+    if (multi) {   // mirror Studio's own multi-plate export: one gcode relationship and one filament sequence per plate
+      const rel = / <Relationship [^>]*plate_1\.gcode[^>]*\/>\n?/.exec(T.rels)[0], fseq = {};
+      const rels = opts.plates.map((_, k) => rel.replace("plate_1.gcode", `plate_${k + 1}.gcode`).replace('Id="rel-1"', `Id="rel-${k + 1}"`));
+      opts.plates.forEach((_, k) => { fseq[`plate_${k + 1}`] = T.fseq.plate_1; });
+      files.set("Metadata/_rels/model_settings.config.rels", enc.encode(T.rels.replace(rel, rels.join(""))));
+      files.set("Metadata/filament_sequence.json", enc.encode(JSON.stringify(fseq)));
     }
     files.set("Metadata/slice_info.config", enc.encode(T.sliceInfo.replace(plateSi, siPlates.join(""))));
     files.set("Metadata/model_settings.config", enc.encode(T.modelSettings.replace(plateMs, msPlates.join(""))));

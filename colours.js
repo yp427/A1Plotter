@@ -1,31 +1,36 @@
 // ---------- Colours: shared colour merging (SVG + image) and image colour detection ----------
 // Merge rules shared with the SVG import:
 //  - near-blacks (no RGB channel above NEAR_BLACK) are one black: no pen tells them apart
+//    (images: only when the colour has lost its hue too, so a dark red shadow stays red)
 //  - colours within MERGE (RGB distance) of a bigger colour join it (biggest first)
 //  - a colour with under `minor` of the ink folds into the nearest bigger colour (SVG 8%, images 2%:
 //    for images blend removal already cleans the edge tints that rule was made for)
 const Colours = (() => {
   const MERGE = 80, NEAR_BLACK = 100, MINOR_SVG = 0.08, MINOR_IMAGE = 0.02;
+  const HUELESS = 25;                        // Lab chroma under this: no hue a pen could show (images)
   const dark = v => Math.max(v[0], v[1], v[2]) <= NEAR_BLACK;
   const dist = (a, c) => dark(a) && dark(c) ? 0 : Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]);
+  const chromaV = v => { const l = lab(...v.map(Math.round)); return Math.hypot(l[1], l[2]); };
+  const darkImg = v => dark(v) && chromaV(v) < HUELESS;
+  const distImg = (a, c) => darkImg(a) && darkImg(c) ? 0 : Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]);
   const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
   const rgbHex = v => "#" + v.map(x => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, "0")).join("");
 
   // entries: [{ key, v:[r,g,b], n }]. Returns centres [{ key, v, n, members:[key] }], biggest first.
-  function cluster(entries, merge = MERGE) {
+  function cluster(entries, merge = MERGE, D = dist) {
     const centres = [];
     for (const e of [...entries].sort((a, c) => c.n - a.n)) {
-      const hit = centres.find(c => dist(e.v, c.v) <= merge);
+      const hit = centres.find(c => D(e.v, c.v) <= merge);
       if (hit) { hit.n += e.n; hit.members.push(e.key); } else centres.push({ key: e.key, v: e.v, n: e.n, members: [e.key] });
     }
     return centres;
   }
   // fold centres under `minor` of the total into the nearest bigger one (in place on the list returned)
-  function foldMinor(centres, minor) {
+  function foldMinor(centres, minor, D = dist) {
     const total = centres.reduce((s, c) => s + c.n, 0), major = centres.filter(c => c.n >= minor * total);
     if (!major.length && centres.length) major.push(centres[0]);
     for (const c of centres) if (!major.includes(c)) {
-      const to = major.reduce((b, m) => dist(c.v, m.v) < dist(c.v, b.v) ? m : b, major[0]);
+      const to = major.reduce((b, m) => D(c.v, m.v) < D(c.v, b.v) ? m : b, major[0]);
       to.members.push(...c.members);
     }
     return major;
@@ -122,22 +127,22 @@ const Colours = (() => {
     return D;
   }
 
-  const labDist = (a, c) => { if (dark(a) && dark(c)) return 0; const p = lab(...a.map(Math.round)), q = lab(...c.map(Math.round)); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
+  const labDist = (a, c) => { if (darkImg(a) && darkImg(c)) return 0; const p = lab(...a.map(Math.round)), q = lab(...c.map(Math.round)); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
   // Stage B: merge real colours (shared rules, or down to `count`), mark paper, clean up.
   // Returns { colours:[{hex, n, paper}], labels (index into colours), auto, max }.
   function split(A, count) {
     const entries = A.real.map(q => ({ key: q.c, v: q.v, n: q.n }));
     // largest count the rules allow (near-blacks always one), and the automatic count
-    const maxN = cluster(entries, 0).length;
+    const maxN = cluster(entries, 0, distImg).length;
     const autoCentres = () => {
-      const cs = cluster(entries);
+      const cs = cluster(entries, MERGE, distImg);
       const paper = paperFlags(A, cs), ink = cs.filter((_, i) => !paper[i]), keep = cs.filter((_, i) => paper[i]);
-      return [...keep, ...(ink.length ? foldMinor(ink, MINOR_IMAGE) : [])];
+      return [...keep, ...(ink.length ? foldMinor(ink, MINOR_IMAGE, distImg) : [])];
     };
     const auto = autoCentres().length;
     // other counts: merge the closest pair by eye (Lab, near-blacks still one) (bigger colour kept) until the count fits; more than auto starts from every colour
     const want = Math.max(1, Math.min(maxN, count || auto));
-    let centres = want <= auto ? autoCentres() : cluster(entries, 0);
+    let centres = want <= auto ? autoCentres() : cluster(entries, 0, distImg);
     while (centres.length > want) {
       let bi = 0, bj = 1, bd = Infinity;
       for (let i = 0; i < centres.length; i++) for (let j = i + 1; j < centres.length; j++) { const d = labDist(centres[i].v, centres[j].v); if (d < bd) { bd = d; bi = i; bj = j; } }
@@ -215,9 +220,29 @@ const Colours = (() => {
       if (b >= 0) for (const i of comp) lb[i] = b;
     }
   }
+  // Inks: ink colours of one hue that differ mainly in lightness are shades of one pen (one item, one plate,
+  // more passes for the darker shades). Two colours share an ink when both have a hue (chroma >= INK_CHROMA)
+  // within INK_HUE degrees, or when both have none (black and greys). Paper colours stay on their own.
+  // Returns [{ cols:[colour index, light to dark], paper }], lightest ink first.
+  const INK_HUE = 15, INK_CHROMA = 15;   // red vs orange is ~25 degrees apart: two pens
+  function inks(S) {
+    const info = S.colours.map((c, j) => { const l = lab(...hexRgb(c.hex)); return { j, L: l[0], C: Math.hypot(l[1], l[2]), h: Math.atan2(l[2], l[1]) * 180 / Math.PI, n: c.n, paper: c.paper }; });
+    const par = info.map((_, j) => j), find = j => par[j] === j ? j : (par[j] = find(par[j]));
+    const ink = info.filter(q => !q.paper);
+    for (const a of ink) for (const b of ink) {
+      if (a.j >= b.j) continue;
+      const dh = Math.abs(((a.h - b.h) % 360 + 540) % 360 - 180);
+      if ((a.C >= INK_CHROMA && b.C >= INK_CHROMA && dh <= INK_HUE) || (a.C < INK_CHROMA && b.C < INK_CHROMA)) par[find(a.j)] = find(b.j);
+    }
+    const groups = new Map();
+    for (const q of info) { const r = q.paper ? "p" + q.j : find(q.j); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(q); }
+    const out = [...groups.values()].map(g => ({ cols: g.sort((a, b) => b.L - a.L).map(q => q.j), paper: g[0].paper,
+      L: g.reduce((s, q) => s + q.L * q.n, 0) / Math.max(1, g.reduce((s, q) => s + q.n, 0)) }));
+    return out.sort((a, b) => b.L - a.L);
+  }
   // luminance-style mask for Trace: 0 where the pixel is colour j, 1 elsewhere
   function mask(S, j) { const m = new Float32Array(S.W * S.H); for (let i = 0; i < m.length; i++) m[i] = S.labels[i] === j ? 0 : 1; return m; }
   const chroma = hex => { const l = lab(...hexRgb(hex)); return Math.hypot(l[1], l[2]); };
-  return { MERGE, NEAR_BLACK, MINOR_SVG, MINOR_IMAGE, dist, cluster, foldMinor, mergeSvg, analyse, split, mask, lab, chroma, rgbHex };
+  return { MERGE, NEAR_BLACK, HUELESS, MINOR_SVG, MINOR_IMAGE, dist, distImg, inks, cluster, foldMinor, mergeSvg, analyse, split, mask, lab, chroma, rgbHex };
 })();
 if (typeof module !== "undefined") module.exports = Colours;
