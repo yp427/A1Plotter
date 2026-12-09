@@ -21,7 +21,7 @@ with zipfile.ZipFile(TPL) as z:
 template_js = "const PLOTTER_TEMPLATE = " + json.dumps({"entries": entries}, separators=(",", ":")) + ";"
 
 s = open("app.src.html").read()
-for tag, f in [("SVGIMPORT", "svgimport.js"), ("FILL", "fill.js"), ("STROKE", "stroke.js"), ("TRACE", "trace.js"),
+for tag, f in [("SVGIMPORT", "svgimport.js"), ("FILL", "fill.js"), ("STROKE", "stroke.js"), ("TRACE", "trace.js"), ("COLOURS", "colours.js"),
                ("SMOOTH", "smooth.js"), ("THIN", "thin.js"), ("EXPORT", "export.js"), ("PATTERNS", "patterns.js"),
                ("HERSHEY", "hershey.js"), ("TEXT", "text.js"), ("STIPPLE", "stipple.js"), ("GEN", "gen.js"), ("APP", "app.js")]:
     s = s.replace(f"/*{tag}*/", open(f).read())

@@ -362,17 +362,25 @@
   </details></div>
     <div class="pane" id="paneDraw" hidden>
   <details open id="imgSec" data-for="image"><summary>Image</summary>
-    <div class="seg2" id="imgMode"><button data-v="trace" aria-pressed="true">Trace (lines and fills)</button><button data-v="stipple" aria-pressed="false">Stipple (dots)</button></div>
+    <label class="check"><input type="checkbox" id="splitOn"> Split by colour</label>
+    <div id="splitRows">
+      <label>Colours: <b id="splitNVal">auto</b><input type="range" id="splitN" min="1" max="12" step="1" value="6"></label>
+      <button type="button" id="splitAuto" class="revert">Back to the detected count</button>
+      <div class="tip">One item per colour, for the whole image. Colours that blend two others along edges join the nearer one. The background colour and light greys and creams start as paper (eye off): turn an eye on to plot that colour.</div>
+    </div>
+    <div id="imgPlain">
+    <div class="seg2" id="imgMode" style="margin-top:8px"><button data-v="trace" aria-pressed="true">Trace (lines and fills)</button><button data-v="stipple" aria-pressed="false">Stipple (dots)</button></div>
     <label class="check" style="margin-top:8px"><input type="checkbox" data-k="bgOn" id="bgOn"> Remove background</label>
     <div id="bgRows">
       <label>Background tolerance <b id="bgTolVal">20%</b><input type="range" data-k="bgTol" id="bgTol" min="1" max="80" step="1" value="20"></label>
       <label class="check"><input type="checkbox" data-k="bgLargest" id="bgLargest" checked> Keep the biggest shape only</label>
       <div class="tip">For plain backgrounds: the colour around the image's border is removed. Areas of that colour inside the subject stay.</div>
     </div>
+    </div>
   </details>
   <details open id="inkSec" data-for="svg image:trace"><summary>Ink</summary>
     <div class="ink">
-      <label>Ink: anything darker than <b id="thrVal">50%</b><input type="range" data-k="thr" id="thr" min="5" max="95" step="1" value="50"></label>
+      <label id="thrRow">Ink: anything darker than <b id="thrVal">50%</b><input type="range" data-k="thr" id="thr" min="5" max="95" step="1" value="50"></label>
       <label id="smoothRow">Smooth curves <b id="smoothVal">off</b><input type="range" data-k="smooth" id="smooth" min="0" max="100" step="1" value="0"></label>
       <label id="speckRow" data-for="image">Ignore specks smaller than <b id="speckVal">6 px</b><input type="range" data-k="speck" id="speck" min="0" max="200" step="1" value="6"></label>
       <label>Close gaps up to (mm)<input type="number" data-k="closeGap" id="closeGap" step="0.1" min="0" value="0"></label>
@@ -609,6 +617,9 @@
 </script>
 <script>
 /*TRACE*/
+</script>
+<script>
+/*COLOURS*/
 </script>
 <script>
 /*SMOOTH*/

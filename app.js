@@ -30,7 +30,9 @@ function pen() {
 const PALETTE = [["Black", "#1d1d1f"], ["Dark grey", "#55565b"], ["Light grey", "#a7a9ad"], ["Brown", "#7a4b2a"], ["Tan", "#c9a46c"], ["Red", "#d32f2f"], ["Orange", "#f07c1c"], ["Yellow", "#e6c200"],
   ["Light green", "#7cc35a"], ["Dark green", "#1f6b35"], ["Teal", "#13897f"], ["Light blue", "#5aaee6"], ["Dark blue", "#1f3f9c"], ["Purple", "#6c3fa6"], ["Pink", "#ef8fb7"], ["Magenta", "#c2188b"]];
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-function colourName(hex) { const c = hexRgb(hex); let bn = "", bd = Infinity; for (const [n, h] of PALETTE) { const d = hexRgb(h).reduce((s, v, i) => s + (v - c[i]) ** 2, 0); if (d < bd) { bd = d; bn = n; } } return bn; }
+// naming only (not in the pen palette): whites and creams, so a paper colour isn't called "Pink"
+const NAME_EXTRA = [["White", "#ffffff"], ["Cream", "#ecdfc4"]];
+function colourName(hex) { const c = hexRgb(hex); let bn = "", bd = Infinity; for (const [n, h] of [...PALETTE, ...NAME_EXTRA]) { const d = hexRgb(h).reduce((s, v, i) => s + (v - c[i]) ** 2, 0); if (d < bd) { bd = d; bn = n; } } return bn; }
 const itemColour = it => it.colour || it.origColour || "#1d1d1f";
 
 // ---------- items ----------
@@ -54,7 +56,7 @@ function newItem(type, name, src = {}, extra = {}) {
 const byId = id => items.find(i => i.id === id);
 const selItems = () => items.filter(i => sel.has(i.id));
 const single = () => sel.size === 1 ? byId([...sel][0]) : null;
-const effMode = it => it.type === "image" && it.set.imgMode === "stipple" ? "image:stipple" : it.type === "image" ? "image:trace" : it.type;
+const effMode = it => it.type === "image" && it.set.imgMode === "stipple" && !it.src.split ? "image:stipple" : it.type === "image" ? "image:trace" : it.type;
 
 // ---------- geometry per item: base shapes (centred on 0,0, y up, item units) ----------
 function cached(it, name, key, fn) { const c = it._c[name]; if (c && c.key === key) return c.val; const val = fn(); it._c[name] = { key, val }; return val; }
@@ -80,6 +82,17 @@ function baseOf(it) {
   if (it.type === "svg") return it.src.base;
   if (it.type === "image") {
     const r = it.src.raster;
+    if (it.src.split) return cached(it, "trace", ["split", s.speck, s.smooth].join("|"), () => {
+      // one colour of a colour-split image: trace that colour's pixels (upscaled grid), ink whatever its lightness
+      const S = it.src.split, up = S.up;
+      const loops = Trace.trace(Colours.mask(S, it.src.splitIdx), S.W, S.H, 0.5, s.speck * up * up, 0.75, s.smooth / 100 * 3 * up);
+      it._warn = loops.length ? "" : "Nothing of this colour is bigger than Ignore specks. Lower it.";
+      const w = +(r.W * r.scaleBack).toFixed(2), h = +(r.H * r.scaleBack).toFixed(2);
+      const svg = Trace.toSvg(loops, S.W, S.H, r.scaleBack / up).replace("</svg>", `<path fill="none" stroke="none" d="M0 0H${w}V${h}H0Z"/></svg>`);
+      const b = svgBase(svg).base;
+      b[b.length - 1] = { ...b[b.length - 1], frameOnly: true };
+      return b;
+    });
     if (s.imgMode === "stipple") return cached(it, "frame", "f", () => RECT(r.W * r.scaleBack, r.H * r.scaleBack));
     return cached(it, "trace", [s.thr, s.speck, s.smooth, s.bgOn, s.bgTol, s.bgLargest].join("|"), () => {
       const loops = Trace.trace(imageLum(it), r.W, r.H, s.thr / 100, s.speck, 0.75, s.smooth / 100 * 3);
@@ -795,6 +808,13 @@ function sectionUI0() {
   }
   if (it.type === "stl") { $("m3edgeRow").hidden = s.m3style !== "edges"; $("m3contRow").hidden = s.m3style !== "contours"; }
   if (it.type === "image") $("bgRows").hidden = !s.bgOn;
+  const sp = it.type === "image" && !!it.src.split;
+  $("thrRow").hidden = sp;
+  if (it.type === "image") {
+    $("splitOn").checked = sp; $("splitRows").hidden = !sp; $("imgPlain").hidden = sp;
+    if (sp) { const S = it.src.split; $("splitN").max = S.max; $("splitN").value = S.colours.length;
+      $("splitNVal").textContent = S.colours.length + (S.count ? ` (detected ${S.auto})` : " (detected)"); $("splitAuto").hidden = !S.count; }
+  }
 }
 function notesUI() {
   const it = single();
@@ -930,10 +950,83 @@ async function loadImage(f) {
   g.fillStyle = "#fff"; g.fillRect(0, 0, W, H); g.drawImage(bmp, 0, 0, W, H);
   const rgb = g.getImageData(0, 0, W, H).data, lum = new Float32Array(W * H);
   for (let i = 0; i < W * H; i++) lum[i] = (0.299 * rgb[4 * i] + 0.587 * rgb[4 * i + 1] + 0.114 * rgb[4 * i + 2]) / 255;
-  const it = newItem("image", f.name, { raster: { lum, rgb, W, H, scaleBack: 1 / k } });
+  const raster = { lum, rgb, W, H, scaleBack: 1 / k };
+  // colour images (2+ ink colours, at least one of them a real colour, not a grey) split into one item per colour
+  let S = null;
+  try { S = Colours.split(splitAnalysis(raster), 0); } catch (e) { console.error(e); }
+  const ink = S ? S.colours.filter(c => !c.paper) : [];
+  if (ink.length >= 2 && ink.some(c => Colours.chroma(c.hex) > 20)) {
+    const list = splitItems(raster, f.name, 0, [], S), g = nextGroup++;
+    groupNames.set(g, `${stripExt(f.name)} (${list.length} colours)`);
+    const M = machine(), b0 = baseBox(list[0]), kk = Math.floor(fitScale(b0.w, b0.h, M) * 1000) / 1000;
+    for (const it of list) { it.group = g; it.view.sx = it.view.sy = kk; it.view.cx = M.centre.x; it.view.cy = M.centre.y; items.push(it); }
+    sel = new Set(list.map(i => i.id)); selChanged(); update(true);
+    return;
+  }
+  const it = newItem("image", f.name, { raster, baseName: f.name });
   it.mmPerUnit = 25.4 / 96;
   addItem(it, { fit: true });
 }
+
+// ---------- colour split for images (Colour Split Plan step 3) ----------
+// Stage A (k-means, blend removal) runs once per image on a copy upscaled to ~1600 px (smoother edges); stage B
+// (merge to a count, paper, cleanup) runs on each count change. Items of one split share src.splitToken.
+function splitAnalysis(r) {
+  if (r._A) return r._A;
+  const up = Math.max(1, Math.min(4, Math.floor(1600 / Math.max(r.W, r.H))));
+  let data = r.rgb, W = r.W, H = r.H;
+  if (up > 1) {
+    const c0 = document.createElement("canvas"); c0.width = W; c0.height = H;
+    c0.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(r.rgb), W, H), 0, 0);
+    const c = document.createElement("canvas"); c.width = W * up; c.height = H * up;
+    const g = c.getContext("2d", { willReadFrequently: true }); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+    g.drawImage(c0, 0, 0, c.width, c.height);
+    data = g.getImageData(0, 0, c.width, c.height).data; W = c.width; H = c.height;
+  }
+  return (r._A = Colours.analyse(data, W, H, up));
+}
+const stripExt = n => n.replace(/\.(png|jpe?g|webp|gif|bmp)$/i, "");
+const labD = (a, b) => { const p = Colours.lab(...hexRgb(a)), q = Colours.lab(...hexRgb(b)); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
+// count 0 = detected count. old = the items being replaced: each new colour keeps the settings of the nearest old colour.
+function splitItems(r, name, count, old = [], S = null) {
+  S = S || Colours.split(splitAnalysis(r), count); S.count = count || 0;
+  const token = {}, sum = h => hexRgb(h).reduce((a, v) => a + v, 0);
+  // list order = plot order: lightest first, darkest (the outline) last, like multi-colour SVGs
+  const order = S.colours.map((_, j) => j).sort((a, b) => sum(S.colours[b].hex) - sum(S.colours[a].hex));
+  return order.map(j => {
+    const c = S.colours[j];
+    const it = newItem("image", `${stripExt(name)} – ${colourName(c.hex)}${c.paper ? " (paper)" : ""}`, { raster: r, split: S, splitIdx: j, splitToken: token, baseName: name });
+    it.mmPerUnit = 25.4 / 96; it.origColour = c.hex; it.visible = !c.paper;
+    const m = old.length ? old.reduce((b, o) => labD(o.origColour, c.hex) < labD(b.origColour, c.hex) ? o : b) : null;
+    if (m) { it.set = JSON.parse(JSON.stringify(m.set)); if (m.src.split && labD(m.origColour, c.hex) < 20) { it.visible = m.visible; it.colour = m.colour; it.locked = m.locked; } }
+    it.set.imgMode = "trace";
+    return it;
+  });
+}
+// count: null = split off (one item traced on brightness), 0 = detected count, n = that many colours
+function resplit(it, count) {
+  const tok = it.src.splitToken, old = tok ? items.filter(x => x.src.splitToken === tok) : [it];
+  const at = Math.min(...old.map(x => items.indexOf(x))), view = { ...it.view }, name = it.src.baseName || it.name;
+  const g0 = old.every(x => x.group != null && x.group === old[0].group) ? old[0].group : null;
+  let list;
+  if (count === null) {
+    const one = newItem("image", name, { raster: it.src.raster, baseName: name });
+    one.mmPerUnit = 25.4 / 96; one.set = JSON.parse(JSON.stringify(it.set)); one.set.imgMode = "trace";
+    list = [one];
+  } else list = splitItems(it.src.raster, name, count, old);
+  items = items.filter(x => !old.includes(x));
+  const g = list.length > 1 ? (g0 ?? nextGroup++) : null;
+  if (g != null && (!groupNames.has(g) || /\(\d+ colours\)$/.test(groupNames.get(g)))) groupNames.set(g, `${stripExt(name)} (${list.length} colours)`);
+  for (const x of list) { x.view = { ...view }; x.group = g; }
+  items.splice(at, 0, ...list);
+  // keep one item selected (the same colour, or the nearest) so the Image settings stay in view
+  const keep = list.length > 1 && it.src.split ? list.reduce((b, x) => labD(x.origColour, it.origColour) < labD(b.origColour, it.origColour) ? x : b) : list[list.length - 1];
+  sel = new Set([keep.id]); selChanged(); update(true);
+}
+$("splitOn").onchange = () => { const it = single(); if (it && it.type === "image") resplit(it, $("splitOn").checked ? 0 : null); };
+$("splitN").oninput = () => { $("splitNVal").textContent = $("splitN").value; };
+$("splitN").onchange = () => { const it = single(); if (!(it && it.src.split)) return; const n = +$("splitN").value; resplit(it, n === it.src.split.auto ? 0 : n); };
+$("splitAuto").onclick = () => { const it = single(); if (it && it.src.split) resplit(it, 0); };
 function loadSvgText(text, name) {
   let b;
   try { b = svgBase(text); } catch (e) { $("warns").textContent = e.message; return; }
@@ -946,24 +1039,9 @@ function loadSvgText(text, name) {
     if (sh.fillLum != null && sh.fillLum < thr && sh.fillHex) cols.set(sh.fillHex, (cols.get(sh.fillHex) || 0) + L);
     if (sh.strokeLum != null && sh.strokeLum < thr && sh.strokeHex) cols.set(sh.strokeHex, (cols.get(sh.strokeHex) || 0) + L);
   }
-  // 1) merge near-identical colours (traced or anti-aliased art has dozens of almost-black shades):
-  //    the colour with the most ink starts a cluster, every colour within MERGE of a cluster's colour joins it
-  // 2) a cluster with under MINOR of the drawing's ink is folded into the nearest bigger cluster
-  // near-blacks (no channel above NEAR_BLACK, e.g. dark red, dark olive, charcoal) all count as one black: no pen tells them apart
-  const MERGE = 80, MINOR = 0.08, NEAR_BLACK = 100;
-  const dark = v => Math.max(...v) <= NEAR_BLACK, dist = (a, c) => dark(a) && dark(c) ? 0 : Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]);
-  const centres = [], toCentre = new Map();
-  for (const [hex, n] of [...cols].sort((a, c) => c[1] - a[1])) {
-    const v = hexRgb(hex), hit = centres.find(c => dist(v, c.v) <= MERGE);
-    if (hit) { toCentre.set(hex, hit.hex); hit.n += n; } else { centres.push({ hex, v, n }); toCentre.set(hex, hex); }
-  }
-  const total = centres.reduce((s, c) => s + c.n, 0), major = centres.filter(c => c.n >= MINOR * total);
-  if (!major.length && centres.length) major.push(centres[0]);
-  for (const c of centres) if (!major.includes(c)) {
-    const to = major.reduce((best, m) => dist(c.v, m.v) < dist(c.v, best.v) ? m : best, major[0]);
-    for (const [h, t] of toCentre) if (t === c.hex) toCentre.set(h, to.hex);
-  }
-  if (major.length < cols.size) {
+  // shared merge rules (colours.js): near-blacks are one black, close colours join the bigger one, colours under 8% of the ink fold in
+  const toCentre = Colours.mergeSvg(cols);
+  if (new Set(toCentre.values()).size < cols.size) {
     b.base = b.base.map(sh => ({ ...sh, fillHex: toCentre.get(sh.fillHex) || sh.fillHex, strokeHex: toCentre.get(sh.strokeHex) || sh.strokeHex }));
     const merged = new Map();
     for (const [hex, n] of cols) merged.set(toCentre.get(hex), (merged.get(toCentre.get(hex)) || 0) + n);
@@ -1059,8 +1137,9 @@ function cloneItem(it, idMap) {
 }
 function duplicate() {
   const L = selItems(); if (!L.length) return;
-  const gmap = new Map(), copies = [];
+  const gmap = new Map(), tmap = new Map(), copies = [];
   for (const it of L) { const c = cloneItem(it); c.view.cx += 5; c.view.cy -= 5;
+    if (it.src.splitToken) { if (!tmap.has(it.src.splitToken)) tmap.set(it.src.splitToken, {}); c.src = { ...it.src, splitToken: tmap.get(it.src.splitToken) }; }
     if (it.group != null) { if (!gmap.has(it.group)) { const g = nextGroup++; gmap.set(it.group, g); groupNames.set(g, (groupNames.get(it.group) || "Group") + " copy"); } c.group = gmap.get(it.group); }
     copies.push(c); }
   items.push(...copies); sel = new Set(copies.map(c => c.id)); selChanged(); update(true);
@@ -1404,7 +1483,7 @@ function cursorUI(e) {
 
 // ---------- side panel: tabs, fill tiles ----------
 let activeTab = "posSec";
-const typeLabel = it => it.type === "svg" ? "SVG" : it.type === "image" ? (it.set.imgMode === "stipple" ? "Image · stipple" : "Image · traced") : it.type === "text" ? "Text" :
+const typeLabel = it => it.type === "svg" ? "SVG" : it.type === "image" ? (it.src.split ? "Image · colour" : it.set.imgMode === "stipple" ? "Image · stipple" : "Image · traced") : it.type === "text" ? "Text" :
   it.type === "gen" ? "Pattern · " + (Gen.TYPES[it.set.gType] || { name: "" }).name : it.type === "stl" ? "3D model" : "";
 function panelUI() {
   const any = sel.size > 0, it = single();
