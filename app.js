@@ -137,12 +137,13 @@ function baseOf(it) {
     });
   }
   if (it.type === "gen") return cached(it, "gen", JSON.stringify([s.gType, s.gp]), () => centreShapes(Gen.make(s.gType, s.gp).map(pts => ({ rings: [{ pts, closed: false }], filled: false, stroked: true, fillLum: null, strokeLum: 0, sw: 0 }))));
-  if (it.type === "stl") return cached(it, "stl", JSON.stringify([s.m3yaw, s.m3pitch, s.m3roll, s.m3persp, s.m3style, s.m3crease, s.m3slices, s.m3axis, s.m3hidden]), () => {
+  // _draft: quick low-resolution render while orbiting or dragging a camera slider
+  if (it.type === "stl") return cached(it, "stl", JSON.stringify([s.m3yaw, s.m3pitch, s.m3persp, s.m3style, s.m3crease, s.m3slices, s.m3axis, s.m3hidden, !!it._draft]), () => {
     const t0 = performance.now();
-    const L = Stl.render(it.src.mesh, { yaw: s.m3yaw, pitch: s.m3pitch, roll: s.m3roll, persp: s.m3persp, style: s.m3style, crease: s.m3crease, slices: s.m3slices, axis: s.m3axis, hidden: s.m3hidden });
-    it._info = `${it.src.mesh.tris.toLocaleString()} triangles · ${L.length} lines · ${Math.round(performance.now() - t0)} ms`;
-    // model units: radius 1 -> 50 mm, so 100% is about 100 mm across
-    return centreShapes(L.map(pts => ({ rings: [{ pts: pts.map(p => ({ x: p.x * 50, y: p.y * 50 })), closed: false }], filled: false, stroked: true, fillLum: null, strokeLum: 0, sw: 0 })));
+    const L = Stl.render(it.src.mesh, { yaw: s.m3yaw, pitch: s.m3pitch, roll: 0, persp: s.m3persp, style: s.m3style, crease: s.m3crease, slices: s.m3slices, axis: s.m3axis, hidden: s.m3hidden, draft: !!it._draft });
+    if (!it._draft) it._info = `${it.src.mesh.tris.toLocaleString()} triangles · ${L.length} lines · ${Math.round(performance.now() - t0)} ms`;
+    // model units: radius 1 -> 50 mm, so 100% is about 100 mm across. Not re-centred: (0,0) stays the model's centre, so orbiting turns it in place
+    return L.map(pts => ({ rings: [{ pts: pts.map(p => ({ x: p.x * 50, y: p.y * 50 })), closed: false }], filled: false, stroked: true, fillLum: null, strokeLum: 0, sw: 0 }));
   });
   return [];
 }
@@ -396,6 +397,9 @@ function closeGaps(shapes, gap) {
     return { ...sh, rings: [...closed, ...out] };
   });
 }
+// where the item's own (0,0) lands on the bed; kept fixed while its drawing or rotation changes so it turns in place
+function originOf(it) { const v = it.view, b = baseBox(it); return { x: v.cx - (b.x0 + b.x1) / 2 * v.sx, y: v.cy - (b.y0 + b.y1) / 2 * v.sy }; }
+function keepOrigin(it, O) { const v = it.view, b = baseBox(it); v.cx = O.x + (b.x0 + b.x1) / 2 * v.sx; v.cy = O.y + (b.y0 + b.y1) / 2 * v.sy; }
 function placeShapes(it, shapes) {
   const v = it.view, b = baseBox(it), c = Math.cos(v.rot * Math.PI / 180), s = Math.sin(v.rot * Math.PI / 180);
   const mx = (b.x0 + b.x1) / 2, my = (b.y0 + b.y1) / 2;
@@ -826,7 +830,13 @@ function draw(M) {
       const sh = placeShapes(it, baseOf(it)).shapes, lim = 20000; let n = 0;
       for (const s of sh) for (const rr of s.rings) { if (n > lim) break; n += rr.pts.length; g.moveTo(...T(rr.pts[0])); for (const p of rr.pts.slice(1)) g.lineTo(...T(p)); if (rr.closed) g.closePath(); }
       g.stroke(); }
-    drawBox(g, T); floatUI(null); return;
+    drawBox(g, T); floatUI(null);
+    if (drag.h === "rot" && drag.label) {
+      const D = drag.label; g.font = "600 12px Nunito, sans-serif"; const w = g.measureText(D.t).width + 14;
+      g.fillStyle = C.panel; g.strokeStyle = C.accent; g.lineWidth = 1; g.beginPath(); g.roundRect(D.x + 16, D.y + 14, w, 22, 6); g.fill(); g.stroke();
+      g.fillStyle = C.accent; g.fillText(D.t, D.x + 23, D.y + 29);
+    }
+    return;
   }
   const simOn = sim.t < 1 && result.strokes.length;
   if ($("showTravel").checked && result.strokes.length) {
@@ -978,6 +988,15 @@ function selBox() { const L = selItems(); return L.length ? unionBox(L) : null; 
 function drawBox(g, T) {
   const L = selItems(); if (!L.length) return;
   const C = TC();
+  const ob = orbitItem();
+  if (ob) {
+    const R = orbitRing(ob), [x, y] = T(R), r = R.r * vp.k;
+    g.save(); g.strokeStyle = C.accent; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, r, 0, 2 * Math.PI); g.stroke();
+    g.globalAlpha = 0.6; g.lineWidth = 1; g.setLineDash([4, 4]); g.beginPath(); g.ellipse(x, y, r, r * 0.3, 0, 0, 2 * Math.PI); g.stroke(); g.setLineDash([]);
+    g.globalAlpha = 0.9; g.fillStyle = C.accent; g.font = "10px 'JetBrains Mono', monospace"; g.textAlign = "center";
+    g.fillText("DRAG TO ORBIT · SHIFT SNAPS 15° · ESC TO FINISH", x, y + r + 16); g.restore();
+    return;
+  }
   g.lineWidth = 1;
   if (L.length > 1) for (const it of L) { const b = itemBox(it), [a, bb] = T({ x: b.x0, y: b.y1 }), [c, d] = T({ x: b.x1, y: b.y0 }); g.strokeStyle = C.accent; g.globalAlpha = 0.4; g.setLineDash([2, 3]); g.strokeRect(a, bb, c - a, d - bb); g.globalAlpha = 1; }
   const B = selBox(), [a, b] = T({ x: B.x0, y: B.y1 }), [c, d] = T({ x: B.x1, y: B.y0 });
@@ -1137,7 +1156,7 @@ function setColour(it, h) {
 }
 
 // ---------- selection and settings panels ----------
-function selChanged() { closePicker(); renderList(); loadForm(); sectionUI(); syncPosFields(); notesUI(); draw(machine()); }
+function selChanged() { if (orbitId != null && !(sel.size === 1 && sel.has(orbitId))) orbitId = null; closePicker(); renderList(); loadForm(); sectionUI(); syncPosFields(); notesUI(); draw(machine()); }
 function loadForm() {
   const it = single();
   if (!it) return;
@@ -1156,7 +1175,7 @@ function refreshLabels() {
   for (const id of ["hwBase", "hwSpace", "hwRot", "hwSize", "hwWobble"]) L(id, v => v ? v + "%" : "off");
   L("sMix", v => v + "%"); L("sDens", v => v + "%"); L("sJitter", v => v + "%"); L("sContrast", v => v + "%"); L("sGamma", v => v.toFixed(2));
   L("sBlack", v => v + "%"); L("sWhite", v => v + "%"); L("sIgnore", v => v >= 100 ? "off" : v + "%");
-  L("m3yaw", v => v + "°"); L("m3pitch", v => v + "°"); L("m3roll", v => v + "°"); L("m3persp", v => v ? v + "%" : "flat");
+  L("m3yaw", v => v + "°"); L("m3pitch", v => v + "°"); L("m3persp", v => v ? v + "%" : "flat");
 }
 // show the sections that fit the selected item
 function sectionUI() { sectionUI0(); panelUI(); }
@@ -1262,6 +1281,10 @@ for (const e of KEYED) {
     const it = single(); if (!it) return;
     let v = readEl(e);
     if (e.type === "number" && !isFinite(v)) return;
+    if (it.type === "stl" && e.dataset.k.startsWith("m3")) {   // 3D settings: model turns in place; quick render while a slider moves
+      stlChange(it, () => { it.set[e.dataset.k] = v; }, e.type === "range");
+      refreshLabels(); update(true); return;
+    }
     it.set[e.dataset.k] = v;
     // Ignore specks on a colour-split image works on the whole image (one shared cleanup), so every ink gets it
     if (e.dataset.k === "speck" && it.src.splitToken) for (const x of splitMembers(it)) x.set.speck = v;
@@ -1273,12 +1296,32 @@ for (const e of KEYED) {
     refreshLabels();
     update(true);
   });
+  if (e.type === "range" && e.dataset.k.startsWith("m3")) e.addEventListener("change", () => { const it = single(); if (it && it.type === "stl" && it._draft) { stlChange(it, () => {}, false); update(true); } });
 }
+// change an STL item's view or settings, keeping the model's centre where it is on the bed
+function stlChange(it, fn, draft) {
+  const O = originOf(it);
+  fn(); it._draft = draft;
+  keepOrigin(it, O);
+}
+// 3D model: Reset view (camera) and Revert to defaults (every 3D setting); both also undo resizing, stretching, rotating and mirroring
+function stlReset(keys) {
+  const it = single(); if (!it || it.type !== "stl") return;
+  stlChange(it, () => { for (const k of keys) it.set[k] = FORM_DEF[k]; const v = it.view; v.sx = v.sy = it.mmPerUnit; v.rot = 0; v.mx = v.my = 1; }, false);
+  loadForm(); sectionUI(); update(true);
+}
+$("m3reset").onclick = () => stlReset(["m3yaw", "m3pitch", "m3persp"]);
+$("m3revert").onclick = () => stlReset(Object.keys(FORM_DEF).filter(k => k.startsWith("m3")));
+for (const b of document.querySelectorAll("#m3views button")) b.onclick = () => {
+  const it = single(); if (!it || it.type !== "stl") return;
+  stlChange(it, () => { it.set.m3yaw = +b.dataset.yaw; it.set.m3pitch = +b.dataset.pitch; }, false);
+  loadForm(); update(true);
+};
 $("thinNum").addEventListener("change", () => { const it = single(); if (!it) return; const v = Math.max(0, Math.min(10, +$("thinNum").value || 0)); it.set.thin = v; $("thin").value = v; $("thinNum").value = v; refreshLabels(); update(false); });
 for (const [grp, k] of [["lineMode", "lineMode"], ["imgMode", "imgMode"], ["m3style", "m3style"]])
   for (const b of document.querySelectorAll(`#${grp} button`)) b.onclick = () => {
     const it = single(); if (!it) return;
-    it.set[k] = b.dataset.v;
+    if (it.type === "stl") stlChange(it, () => { it.set[k] = b.dataset.v; }, false); else it.set[k] = b.dataset.v;
     for (const o of document.querySelectorAll(`#${grp} button`)) o.setAttribute("aria-pressed", o === b ? "true" : "false");
     renderList(); update(true);
   };
@@ -1757,13 +1800,35 @@ function itemAt(p) {
   for (let i = items.length - 1; i >= 0; i--) { const it = items[i]; if (!it.visible || it.locked) continue; const b = itemBox(it); if (p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1) return it; }
   return null;
 }
+// orbit mode (double-click a 3D model): a drag on it orbits instead of moving it; Esc or a click off it ends the mode
+let orbitId = null;
+const orbitItem = () => { const it = single(); return it && it.id === orbitId && it.type === "stl" && !it.locked ? it : null; };
+function orbitRing(it) { const b = itemBox(it); return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, r: Math.max(Math.hypot(b.w, b.h) / 2, 14 / vp.k) }; }
+const inRing = (it, p) => { const R = orbitRing(it); return Math.hypot(p.x - R.x, p.y - R.y) <= R.r; };
 function hitHandle(e) {
-  if (!sel.size || !vp || selItems().some(i => i.locked)) return null;
-  const B = selBox(), p = toBed(e), tol = 8 / vp.k;
+  if (!sel.size || !vp || selItems().some(i => i.locked) || orbitItem()) return null;
+  const B = selBox(), p = toBed(e), tol = 8 / vp.k, R = 26 / vp.k;
   for (const id in HANDLES) { const h = handlePos(B, id); if (Math.abs(p.x - h.x) <= tol && Math.abs(p.y - h.y) <= tol) return id; }
+  // just outside a corner: rotate
+  for (const id of ["nw", "ne", "se", "sw"]) {
+    const h = handlePos(B, id), [u, v] = HANDLES[id], dx = (p.x - h.x) * (u ? 1 : -1), dy = (p.y - h.y) * (v ? 1 : -1);
+    if ((dx > 0 || dy > 0) && dx > -tol && dy > -tol && Math.hypot(Math.max(0, dx), Math.max(0, dy)) <= R) return "rot";
+  }
   return null;
 }
-const CURSOR = { move: "move", nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
+const svgCursor = (d, fb) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke-linecap='round' stroke-linejoin='round'><g stroke='#000' stroke-width='4'>${d}</g><g stroke='#fff' stroke-width='1.8'>${d}</g></svg>`)}") 12 12, ${fb}`;
+const CURSOR = { move: "move", nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize",
+  rot: svgCursor("<path d='M5 17A11 11 0 0 1 17 5'/><path d='M12 3.5L17 5l-1.5 5'/><path d='M3.5 12L5 17l5-1.5'/>", "alias"),
+  orbit: svgCursor("<circle cx='12' cy='12' r='8'/><ellipse cx='12' cy='12' rx='8' ry='3'/>", "move") };
+// turn items by a degrees about P; each item's own origin goes round P, so a single item turns about its centre
+function rotateBy(L, a, P, O0) {
+  const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180);
+  for (const it of L) {
+    const O = O0.get(it.id), dx = O.x - P.x, dy = O.y - P.y;
+    it.view.rot = ((it.view.rot + a) % 360 + 360) % 360;
+    keepOrigin(it, { x: P.x + dx * c - dy * s, y: P.y + dx * s + dy * c });
+  }
+}
 cv.addEventListener("pointerdown", e => {
   const a = document.activeElement; if (a && a !== document.body) a.blur();
   closePicker(); closeMenus();
@@ -1772,6 +1837,14 @@ cv.addEventListener("pointerdown", e => {
   if (touches.size > 2) return;
   if (tool === "pan" || spaceDown || e.button === 1) { cv.setPointerCapture(e.pointerId); panDrag = { x: e.clientX, y: e.clientY, px: view.px, py: view.py }; cv.style.cursor = "grabbing"; return; }
   const p = toBed(e);
+  if (orbitItem() && !inRing(orbitItem(), p)) { orbitId = null; draw(machine()); }   // a click off the model ends orbit mode, then acts as usual
+  const hit = itemAt(p), ob = orbitItem() || (e.altKey && hit && hit.type === "stl" ? hit : null);
+  if (ob) {
+    if (!(sel.size === 1 && sel.has(ob.id))) { sel = new Set([ob.id]); selChanged(); }
+    cv.setPointerCapture(e.pointerId);
+    drag = { h: "orbit", it: ob, x0: e.clientX, y0: e.clientY, yaw0: ob.set.m3yaw, pitch0: ob.set.m3pitch, O: originOf(ob), v0: new Map([[ob.id, { ...ob.view }]]), moved: false, raf: 0 };
+    return;
+  }
   let h = hitHandle(e);
   if (!h) {
     const it = itemAt(p);
@@ -1783,6 +1856,7 @@ cv.addEventListener("pointerdown", e => {
   }
   cv.setPointerCapture(e.pointerId);
   drag = { h, p0: p, v0: new Map(selItems().map(it => [it.id, { ...it.view }])), B0: selBox(), moved: false };
+  if (h === "rot") { const B = drag.B0, one = single(); drag.pivot = one && one.type === "stl" ? originOf(one) : { x: (B.x0 + B.x1) / 2, y: (B.y0 + B.y1) / 2 }; drag.O0 = new Map(selItems().map(it => [it.id, originOf(it)])); drag.a0 = Math.atan2(p.y - drag.pivot.y, p.x - drag.pivot.x); }
 });
 cv.addEventListener("pointermove", e => {
   if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1790,12 +1864,37 @@ cv.addEventListener("pointermove", e => {
   if (pinch) { movePinch(); return; }
   if (panDrag) { view.px = panDrag.px + e.clientX - panDrag.x; view.py = panDrag.py + e.clientY - panDrag.y; draw(machine()); return; }
   if (tool === "pan" || spaceDown) { cv.style.cursor = "grab"; if (!drag) return; }
-  if (!drag) { const h = hitHandle(e) || (itemAt(toBed(e)) ? "move" : null); cv.style.cursor = h ? CURSOR[h] : "default"; return; }
+  if (!drag) {
+    const pb = toBed(e), ob = orbitItem(); let h = null;
+    if (ob) h = inRing(ob, pb) ? "orbit" : null;
+    else { h = hitHandle(e); if (!h) { const it = itemAt(pb); h = it ? (e.altKey && it.type === "stl" ? "orbit" : "move") : null; } }
+    cv.style.cursor = h ? CURSOR[h] : "default"; return;
+  }
+  if (drag.h === "orbit") {     // left-right orbits, up-down tilts; Shift snaps to 15°; quick render while moving
+    const it = drag.it, dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+    drag.moved = true;
+    let yaw = drag.yaw0 + dx * 0.5, pitch = drag.pitch0 + dy * 0.5;
+    if (e.shiftKey) { yaw = Math.round(yaw / 15) * 15; pitch = Math.round(pitch / 15) * 15; }
+    yaw = Math.round(((yaw + 180) % 360 + 360) % 360 - 180); pitch = Math.round(Math.max(-90, Math.min(90, pitch)));
+    if (it._draft && yaw === it.set.m3yaw && pitch === it.set.m3pitch) return;
+    it.set.m3yaw = yaw; it.set.m3pitch = pitch; $("m3yaw").value = yaw; $("m3pitch").value = pitch; refreshLabels();
+    if (!drag.raf) drag.raf = requestAnimationFrame(() => { if (!drag || drag.h !== "orbit") return; drag.raf = 0; it._draft = true; keepOrigin(it, drag.O); syncPosFields(); draw(machine()); });
+    return;
+  }
   const p = toBed(e), { h, p0, v0, B0 } = drag;
   if (Math.hypot(p.x - p0.x, p.y - p0.y) > 0.01) drag.moved = true;
   const L = selItems();
   for (const it of L) Object.assign(it.view, v0.get(it.id));
   if (h === "move") moveBy(L, p.x - p0.x, p.y - p0.y);
+  else if (h === "rot") {
+    let a = (Math.atan2(p.y - drag.pivot.y, p.x - drag.pivot.x) - drag.a0) * 180 / Math.PI;
+    const r0 = v0.get(L[0].id).rot;
+    if (e.shiftKey) a = Math.round((r0 + a) / 15) * 15 - r0;
+    rotateBy(L, a, drag.pivot, drag.O0);
+    const r = cv.getBoundingClientRect(), d = ((Math.round(a) + 540) % 360) - 180;
+    drag.label = { x: e.clientX - r.left, y: e.clientY - r.top, t: L.length === 1 ? Math.round(L[0].view.rot) % 360 + "°" : (d > 0 ? "+" : "") + d + "°" };
+  }
   else {
     const [u, v] = HANDLES[h];
     const fx = u === 0 ? B0.x1 : B0.x0, fy = v === 0 ? B0.y1 : B0.y0;
@@ -1817,7 +1916,14 @@ const endDrag = e => {
   if (e && e.pointerId != null) touches.delete(e.pointerId);
   if (pinch) { if (touches.size < 2) pinch = null; return; }
   if (panDrag) { panDrag = null; cv.style.cursor = tool === "pan" || spaceDown ? "grab" : "default"; return; }
-  if (!drag) return; const moved = drag.moved; drag = null; if (moved) update(true); else draw(machine()); };
+  if (!drag) return;
+  if (drag.h === "orbit") { const it = drag.it, O = drag.O; cancelAnimationFrame(drag.raf); const moved = drag.moved; drag = null; if (moved) { it._draft = false; keepOrigin(it, O); update(true); } else draw(machine()); return; }
+  const moved = drag.moved; drag = null; if (moved) update(true); else draw(machine()); };
+cv.addEventListener("dblclick", e => {
+  if (tool === "pan" || spaceDown || !vp) return;
+  const it = itemAt(toBed(e)); if (!it || it.type !== "stl") return;
+  sel = new Set([it.id]); orbitId = it.id; selChanged(); cv.style.cursor = CURSOR.orbit;
+});
 cv.addEventListener("pointerup", endDrag);
 cv.addEventListener("pointercancel", endDrag);
 cv.addEventListener("pointerleave", () => { $("cursorXY").textContent = ""; clearTimeout(reachT); reachT = null; $("reachTip").hidden = true; });
@@ -1892,6 +1998,7 @@ document.addEventListener("keydown", e => {
   else if (mod && k === "d") { e.preventDefault(); duplicate(); }
   else if (mod && k === "g") { e.preventDefault(); e.shiftKey ? ungroup() : group(); }
   else if (mod && k === "a") { e.preventDefault(); sel = new Set(items.filter(i => i.visible && !i.locked).map(i => i.id)); selChanged(); }
+  else if (e.key === "Escape" && orbitItem()) { orbitId = null; draw(machine()); }
   else if (e.key === "Escape" && sel.size) { sel.clear(); selChanged(); }
   else if (e.key.startsWith("Arrow") && sel.size && !selItems().some(i => i.locked)) {
     e.preventDefault(); const d = e.shiftKey ? 5 : 0.5;
@@ -1931,6 +2038,7 @@ cv.addEventListener("wheel", e => {
 }, { passive: false });
 function pinchState() { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
 function startPinch() {
+  if (drag && drag.h === "orbit") { cancelAnimationFrame(drag.raf); const it = drag.it; it.set.m3yaw = drag.yaw0; it.set.m3pitch = drag.pitch0; it._draft = false; loadForm(); }
   if (drag) { for (const it of selItems()) { const v = drag.v0.get(it.id); if (v) Object.assign(it.view, v); } drag = null; }
   panDrag = null; pinch = { ...pinchState(), z: view.z };
 }

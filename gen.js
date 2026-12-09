@@ -356,7 +356,7 @@ const Stl = (() => {
       // chain by vertex id, then project
       for (const L of Gen.chain(segs, 0.5)) lines.push(L.map(p => P[Math.round(p.x)]));
     }
-    const vis = s.hidden === false ? lines.map(L => L.map(p => ({ x: p.u, y: p.v }))) : Hlr.render(tris, lines, 1400);
+    const vis = s.hidden === false ? lines.map(L => L.map(p => ({ x: p.u, y: p.v }))) : Hlr.render(tris, lines, s.draft ? 360 : 1400);
     return joinNear(vis.filter(L => L.length > 1), 0.004);
   }
   // join visible pieces whose ends nearly touch (silhouettes come out of the depth test in short runs)
