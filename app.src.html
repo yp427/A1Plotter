@@ -188,7 +188,7 @@
   .selhead { display:flex; align-items:baseline; gap:8px; min-width:0; }
   .selhead #selName { font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .selhead #selType { font-size:12px; color:var(--mute); white-space:nowrap; }
-  .tabs { display:grid; grid-template-columns:repeat(3, 1fr); padding:3px; background:var(--bg); border:1px solid var(--line); border-radius:11px; }
+  .tabs { display:grid; grid-template-columns:repeat(4, 1fr); padding:3px; background:var(--bg); border:1px solid var(--line); border-radius:11px; }
   .tabs button { height:30px; padding:0; border:none; background:transparent; border-radius:8px; font-size:13px; font-weight:700; color:var(--mute); }
   .tabs button[aria-selected=true] { background:var(--panel2); color:var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
   .pane > details, #posSec { border:none; }
@@ -336,6 +336,7 @@
     <div class="tabs" role="tablist">
       <button role="tab" data-pane="posSec" aria-selected="true">Position</button>
       <button role="tab" data-pane="paneDraw" aria-selected="false">Drawing</button>
+      <button role="tab" data-pane="paneMask" aria-selected="false">Mask</button>
       <button role="tab" data-pane="paneHalo" aria-selected="false">Halo</button>
     </div>
     <div class="pane" id="posPane">
@@ -516,6 +517,15 @@
     <div class="tip pat pat-hilbert fillOpt">Hilbert is one unbroken line in a rectangle; curved edges cut it into pieces.</div>
     <div class="tip pat pat-stipple fillOpt">Stipple: one lift per dot (~0.3–0.6 s each). Watch the time.</div>
     <button class="revert" id="fillRevert">Revert to defaults</button>
+  </details></div>
+    <div class="pane" id="paneMask" hidden>
+  <details open id="maskSec" data-for="svg image text gen stl"><summary>Mask</summary>
+    <label class="check"><input type="checkbox" data-k="maskOn" id="maskOn"> Use this item as a mask</label>
+    <label>Mask<select data-k="maskMode" id="maskMode"><option value="cover">Covers what's under it</option><option value="window">Shows only what's inside it</option></select></label>
+    <label class="check"><input type="checkbox" data-k="maskSolid" id="maskSolid" checked> Solid shape (fill holes and closed loops)</label>
+    <label class="check"><input type="checkbox" data-k="maskDraw" id="maskDraw" checked> Draw this item too</label>
+    <div class="tip">Cuts every item below this one in the list. With Draw this item off, the shape is an invisible cutter: dashed on the preview, not plotted.</div>
+    <div class="tip" id="maskNote"></div>
   </details></div>
     <div class="pane" id="paneHalo" hidden>
   <details open id="haloSec" data-for="svg image text gen stl"><summary>Halo</summary>

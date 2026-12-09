@@ -188,7 +188,7 @@
   .selhead { display:flex; align-items:baseline; gap:8px; min-width:0; }
   .selhead #selName { font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .selhead #selType { font-size:12px; color:var(--mute); white-space:nowrap; }
-  .tabs { display:grid; grid-template-columns:repeat(3, 1fr); padding:3px; background:var(--bg); border:1px solid var(--line); border-radius:11px; }
+  .tabs { display:grid; grid-template-columns:repeat(4, 1fr); padding:3px; background:var(--bg); border:1px solid var(--line); border-radius:11px; }
   .tabs button { height:30px; padding:0; border:none; background:transparent; border-radius:8px; font-size:13px; font-weight:700; color:var(--mute); }
   .tabs button[aria-selected=true] { background:var(--panel2); color:var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
   .pane > details, #posSec { border:none; }
@@ -336,6 +336,7 @@
     <div class="tabs" role="tablist">
       <button role="tab" data-pane="posSec" aria-selected="true">Position</button>
       <button role="tab" data-pane="paneDraw" aria-selected="false">Drawing</button>
+      <button role="tab" data-pane="paneMask" aria-selected="false">Mask</button>
       <button role="tab" data-pane="paneHalo" aria-selected="false">Halo</button>
     </div>
     <div class="pane" id="posPane">
@@ -516,6 +517,15 @@
     <div class="tip pat pat-hilbert fillOpt">Hilbert is one unbroken line in a rectangle; curved edges cut it into pieces.</div>
     <div class="tip pat pat-stipple fillOpt">Stipple: one lift per dot (~0.3–0.6 s each). Watch the time.</div>
     <button class="revert" id="fillRevert">Revert to defaults</button>
+  </details></div>
+    <div class="pane" id="paneMask" hidden>
+  <details open id="maskSec" data-for="svg image text gen stl"><summary>Mask</summary>
+    <label class="check"><input type="checkbox" data-k="maskOn" id="maskOn"> Use this item as a mask</label>
+    <label>Mask<select data-k="maskMode" id="maskMode"><option value="cover">Covers what's under it</option><option value="window">Shows only what's inside it</option></select></label>
+    <label class="check"><input type="checkbox" data-k="maskSolid" id="maskSolid" checked> Solid shape (fill holes and closed loops)</label>
+    <label class="check"><input type="checkbox" data-k="maskDraw" id="maskDraw" checked> Draw this item too</label>
+    <div class="tip">Cuts every item below this one in the list. With Draw this item off, the shape is an invisible cutter: dashed on the preview, not plotted.</div>
+    <div class="tip" id="maskNote"></div>
   </details></div>
     <div class="pane" id="paneHalo" hidden>
   <details open id="haloSec" data-for="svg image text gen stl"><summary>Halo</summary>
@@ -3403,7 +3413,8 @@ function fillSettings(it, P) {
 }
 // strokes of one item (pen coordinates), cached on everything that shapes them
 function strokesOf(it, P, start) {
-  const key = JSON.stringify([it.set, it.view, P.penW, start, it.src.colourKey || "", [...TextEngine.fonts.keys()]]);
+  const set = Object.fromEntries(Object.entries(it.set).filter(([k]) => !/^(mask|halo)/.test(k)));
+  const key = JSON.stringify([set, it.view, P.penW, start, it.src.colourKey || "", [...TextEngine.fonts.keys()]]);
   return cached(it, "strokes", key + "|" + idOfBase(it), () => {
     if (effMode(it) === "image:stipple") return stippleStrokes(it, P);
     const pl = placeShapes(it, prepared(it));
@@ -3480,6 +3491,80 @@ function clipOut(strokes, halo) {
   return out;
 }
 
+// ---------- mask: cut the items below to this item's shape ----------
+// region = the item's ink shapes (filled areas, lines at their width or the pen width), rasterised; Solid fills every enclosed hole
+function maskOf(it, strokes, P) {
+  const s = it.set, key = [it._c.strokes && it._c.strokes.key, s.maskSolid, P.penW].join("|");
+  return cached(it, "mask", key, () => {
+    const k = Math.sqrt(Math.abs(it.view.sx * it.view.sy)) || 1, ops = [];   // {fill|stroke|erase, rings, w}
+    const vec = (it.type === "svg" || it.type === "image" || it.type === "text") && effMode(it) !== "image:stipple";
+    if (vec) {
+      const fillAll = s.fillWhich === "all" && it.type !== "text";
+      for (const sh of placeShapes(it, prepared(it)).shapes) {
+        if (sh.occOnly) continue;
+        const closed = sh.rings.filter(r => r.pts.length > 2 && (r.closed || sh.filled));
+        if ((sh.filled || (fillAll && sh.fillLum != null)) && closed.length) ops.push({ op: "fill", rings: closed });
+        else if (sh.paper && closed.length) ops.push({ op: "erase", rings: closed });
+        if (sh.stroked) ops.push({ op: "stroke", rings: sh.rings, w: Math.max(P.penW, (sh.sw || 0) * k), cap: sh.cap, join: sh.join });
+      }
+    }
+    if (!ops.length) ops.push({ op: "stroke", rings: strokes.map(st => ({ pts: st.pts, closed: st.closed })), w: P.penW });
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, pad = P.penW;
+    for (const o of ops) { if (o.w) pad = Math.max(pad, o.w); for (const r of o.rings) for (const p of r.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); } }
+    if (!isFinite(x0)) return null;
+    x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+    const res = Math.max(0.05, Math.sqrt((x1 - x0) * (y1 - y0) / 8e6)), GW = Math.ceil((x1 - x0) / res) + 1, GH = Math.ceil((y1 - y0) / res) + 1;
+    const cvs = document.createElement("canvas"); cvs.width = GW; cvs.height = GH;
+    const g = cvs.getContext("2d", { willReadFrequently: true });
+    g.setTransform(1 / res, 0, 0, -1 / res, -x0 / res, y1 / res);
+    const path = rings => { g.beginPath(); for (const r of rings) { if (!r.pts.length) continue; g.moveTo(r.pts[0].x, r.pts[0].y); for (let i = 1; i < r.pts.length; i++) g.lineTo(r.pts[i].x, r.pts[i].y); if (r.closed) g.closePath(); } };
+    for (const o of ops) {
+      g.globalCompositeOperation = o.op === "erase" ? "destination-out" : "source-over"; g.fillStyle = g.strokeStyle = "#000";
+      path(o.rings);
+      if (o.op === "stroke") { g.lineWidth = o.w; g.lineCap = o.cap === "butt" ? "butt" : o.cap === "square" ? "square" : "round"; g.lineJoin = o.join === "miter" ? "miter" : o.join === "bevel" ? "bevel" : "round"; g.stroke(); }
+      else g.fill("evenodd");
+    }
+    const a = g.getImageData(0, 0, GW, GH).data, inn = new Uint8Array(GW * GH);
+    for (let i = 0; i < inn.length; i++) inn[i] = a[i * 4 + 3] > 127 ? 1 : 0;
+    if (s.maskSolid) {      // flood the outside from the border; whatever it can't reach is inside
+      const out = new Uint8Array(GW * GH), q = new Int32Array(GW * GH); let h = 0, t = 0;
+      const push = i => { if (!inn[i] && !out[i]) { out[i] = 1; q[t++] = i; } };
+      for (let x = 0; x < GW; x++) { push(x); push((GH - 1) * GW + x); }
+      for (let y = 0; y < GH; y++) { push(y * GW); push(y * GW + GW - 1); }
+      while (h < t) { const i = q[h++], x = i % GW; if (x > 0) push(i - 1); if (x < GW - 1) push(i + 1); if (i >= GW) push(i - GW); if (i < (GH - 1) * GW) push(i + GW); }
+      for (let i = 0; i < inn.length; i++) inn[i] = out[i] ? 0 : 1;
+    }
+    let n = 0; for (let i = 0; i < inn.length; i++) n += inn[i];
+    const inside = (x, y) => { const i = Math.floor((x - x0) / res), j = Math.floor((y1 - y) / res); return i >= 0 && j >= 0 && i < GW && j < GH && inn[j * GW + i] === 1; };
+    // outline of the region (preview only, when the mask isn't drawn)
+    const F = { grid: flipRows(Float32Array.from(inn, v => v ? 1 : -1), GW, GH), W: GW, H: GH, x0, y0: y1 - GH * res, res };
+    let edge = [];
+    try { edge = Patterns.iso(F, 0).map(pts => ({ pts, closed: false })); } catch (e) { edge = []; }
+    return { inside, bb: { x0, y0, x1, y1 }, edge, area: n * res * res };
+  });
+}
+function flipRows(a, W, H) { const b = new Float32Array(a.length); for (let j = 0; j < H; j++) b.set(a.subarray((H - 1 - j) * W, (H - j) * W), j * W); return b; }
+// keep the parts of strokes outside (cover) or inside (window) a region
+function clipRegion(strokes, R, keepInside) {
+  const out = [], step = 0.08, bb = R.bb;
+  for (const st of strokes) {
+    let sx0 = Infinity, sy0 = Infinity, sx1 = -Infinity, sy1 = -Infinity;
+    for (const p of st.pts) { sx0 = Math.min(sx0, p.x); sx1 = Math.max(sx1, p.x); sy0 = Math.min(sy0, p.y); sy1 = Math.max(sy1, p.y); }
+    if (sx1 < bb.x0 || sx0 > bb.x1 || sy1 < bb.y0 || sy0 > bb.y1) { if (!keepInside) out.push(st); continue; }
+    const keep = q => R.inside(q.x, q.y) === keepInside;
+    let run = [], whole = true;
+    const flush = () => { if (run.length > 1) out.push({ ...st, pts: run, closed: false }); run = []; };
+    if (keep(st.pts[0])) run.push(st.pts[0]); else whole = false;
+    for (let k = 1; k < st.pts.length; k++) {
+      const a = st.pts[k - 1], b = st.pts[k], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / step));
+      for (let m = 1; m <= n; m++) { const q = m === n ? b : { x: a.x + (b.x - a.x) * m / n, y: a.y + (b.y - a.y) * m / n };
+        if (keep(q)) run.push(q); else { whole = false; flush(); } }
+    }
+    if (whole) out.push(st); else flush();
+  }
+  return out;
+}
+
 // ---------- compute everything ----------
 let pending = null;
 function update(sync = true) {
@@ -3500,14 +3585,27 @@ function compute() {
     try { st = strokesOf(it, P, start); it._err = ""; } catch (e) { it._err = e.message; console.error(e); }
     per.push({ it, strokes: st });
   }
-  // halos: each item with a halo cuts the items below it
+  // halos and masks: each one cuts the items below it, working down from the top of the list
+  for (const p of per) p.own = p.strokes;
   for (let i = per.length - 1; i >= 0; i--) {
-    const it = per[i].it; if (!it.set.haloOn || !per[i].strokes.length) continue;
-    const h = haloOf(it, per[i].strokes, P); if (!h) continue;
-    for (let j = 0; j < i; j++) per[j].strokes = clipOut(per[j].strokes, h);
-    per[i].edge = h.edge;
+    const it = per[i].it;
+    if (it.set.haloOn && per[i].strokes.length) {
+      const h = haloOf(it, per[i].strokes, P);
+      if (h) { for (let j = 0; j < i; j++) per[j].strokes = clipOut(per[j].strokes, h); per[i].edge = h.edge; }
+    }
+    it._maskNote = "";
+    if (it.set.maskOn && per[i].own.length) {
+      let m = null;
+      try { m = maskOf(it, per[i].own, P); } catch (e) { console.error(e); }
+      if (!m) { it._maskNote = "This item has no shape to mask with."; continue; }
+      const win = it.set.maskMode === "window";
+      for (let j = 0; j < i; j++) per[j].strokes = clipRegion(per[j].strokes, m, win);
+      it._maskNote = i ? `Mask area ${m.area.toFixed(0)} mm². Cuts ${i} item${i > 1 ? "s" : ""} below.` : "Nothing below this item to mask: move it above the items it should cut.";
+      if (!it.set.maskDraw) { per[i].strokes = []; per[i].edge = null; per[i].ghost = m.edge; }
+    }
   }
   result = { parts: per.map(p => ({ it: p.it, strokes: p.edge && p.edge.length ? [...p.strokes, ...p.edge] : p.strokes })) };
+  result.ghosts = per.filter(p => p.ghost && p.ghost.length).map(p => ({ it: p.it, edge: p.ghost }));
   result.strokes = result.parts.flatMap(p => p.strokes);
   notesUI();
   simStop(); sim.t = 1; simPrepare(M);
@@ -3622,6 +3720,11 @@ function draw(M) {
   }
   if (!simOn) for (const part of result.parts) strokePath(g, T, part.strokes, shownColour(itemColour(part.it)), lw);
   else drawSim(g, T, lw, C);
+  if (result.ghosts && result.ghosts.length && !simOn) {   // masks that aren't drawn: dashed outline, not plotted
+    g.save(); g.setLineDash([4, 3]); g.globalAlpha = 0.7;
+    for (const gh of result.ghosts) strokePath(g, T, gh.edge, shownColour(itemColour(gh.it)), 1);
+    g.restore();
+  }
   if (offArea && !simOn) {    // the ink that can't be plotted, in the warning colour
     const big = 1e5, [ax, ay, aw, ah] = rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1);
     g.save(); g.beginPath(); g.rect(-big, -big, 2 * big, 2 * big); g.rect(ax, ay, aw, ah); g.clip("evenodd");
@@ -3958,6 +4061,7 @@ function notesUI() {
   if (it && it.src.warnings) w.push(...it.src.warnings.map(x => "⚠ " + x));
   $("warns").innerHTML = w.join("<br>");
   if (!it) return;
+  $("maskNote").textContent = it.set.maskOn ? it._maskNote || "" : "";
   $("lineNote").textContent = it._lineNote || ""; $("thinNote").textContent = it._thinNote || "";
   $("sNote").textContent = effMode(it) === "image:stipple" ? it._info || "" : "";
   $("m3note").textContent = it.type === "stl" ? it._info || "" : "";
@@ -4629,7 +4733,7 @@ function panelUI() {
   $("selType").textContent = it ? typeLabel(it) : groups.size === 1 && L[0].group != null ? `group of ${L.length}` : "selection";
   const show = it ? activeTab : "posSec";
   for (const b of document.querySelectorAll(".tabs button")) { b.disabled = b.dataset.pane !== "posSec" && !it; b.setAttribute("aria-selected", String(b.dataset.pane === show)); }
-  $("posPane").hidden = show !== "posSec"; $("paneDraw").hidden = show !== "paneDraw"; $("paneHalo").hidden = show !== "paneHalo";
+  $("posPane").hidden = show !== "posSec"; $("paneDraw").hidden = show !== "paneDraw"; $("paneHalo").hidden = show !== "paneHalo"; $("paneMask").hidden = show !== "paneMask";
   if (it) for (const b of document.querySelectorAll("#fillTiles button")) b.setAttribute("aria-pressed", String(b.dataset.v === it.set.pattern));
 }
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => { activeTab = b.dataset.pane; panelUI(); };
