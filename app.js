@@ -1893,6 +1893,7 @@ function rotateBy(L, a, P, O0) {
 cv.addEventListener("pointerdown", e => {
   const a = document.activeElement; if (a && a !== document.body) a.blur();
   closePicker(); closeMenus();
+  if (e.button === 2) return;   // right button: the context menu handles selection, no drag
   touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (touches.size === 2) { startPinch(); return; }
   if (touches.size > 2) return;
