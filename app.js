@@ -533,19 +533,22 @@ const ACCENTS = {
   green: { d: ["#7dff9a", "#ff5fd2"], l: ["#2f8a45", "#b0279a"] },
   teal:  { d: ["#5eead4", "#a78bfa"], l: ["#0f8072", "#6d3fd6"] },
 };
-const BEDS = {
-  bronze: { name: "Bronze", bed: "#6f6352", grid: "rgba(255,240,210,.07)", gridMajor: "rgba(255,240,210,.16)", mark: "#e6c98a", markA: 0.18, textA: 0.34,
-            mode: "d", warn: "#ff6b81", unr1: "rgba(255,80,110,.10)", unr2: "rgba(255,80,110,.26)", texture: true, lift: false },
-  light:  { name: "Light", bed: "#ffffff", grid: "rgba(0,0,0,.045)", gridMajor: "rgba(0,0,0,.11)", mark: "#15121f", markA: 0.06, textA: 0.16,
-            mode: "l", warn: "#c0263d", unr1: "rgba(192,38,61,.05)", unr2: "rgba(192,38,61,.16)", texture: false, lift: false },
-  dark:   { name: "Dark", bed: "#0c0b18", grid: "rgba(255,255,255,.045)", gridMajor: "rgba(255,255,255,.10)", mark: "#f1eefc", markA: 0.07, textA: 0.16,
-            mode: "d", warn: "#ff6b81", unr1: "rgba(255,80,110,.07)", unr2: "rgba(255,80,110,.20)", texture: false, lift: true, ink: "#f1eefc" },
-};
-const curBed = () => BEDS[document.documentElement.dataset.bed] || BEDS.bronze;
+// bed (paper) colours: overlays on a light bed use the light set, on a dark bed the dark set
+const BED_LIGHT = { grid: "rgba(0,0,0,.045)", gridMajor: "rgba(0,0,0,.11)", mark: "#15121f", markA: 0.06, textA: 0.16,
+  mode: "l", warn: "#c0263d", unr1: "rgba(192,38,61,.05)", unr2: "rgba(192,38,61,.16)", lift: false };
+const BED_DARK = { grid: "rgba(255,255,255,.045)", gridMajor: "rgba(255,255,255,.10)", mark: "#f1eefc", markA: 0.07, textA: 0.16,
+  mode: "d", warn: "#ff6b81", unr1: "rgba(255,80,110,.07)", unr2: "rgba(255,80,110,.20)", lift: true, ink: "#f1eefc" };
+const BED_COLS = { light: "#ffffff", paper: "#f4efe3", dark: "#0c0b18" };
+function curBed() {
+  const d = document.documentElement.dataset;
+  let col = d.bed === "custom" && /^#[0-9a-f]{6}$/i.test(d.bedcol || "") ? d.bedcol : BED_COLS[d.bed] || BED_COLS.light;
+  const [r, g, b] = hexRgb(col), L = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return { ...(L > 0.45 ? BED_LIGHT : BED_DARK), bed: col, marks: d.marks !== "off" };
+}
 const curAccent = () => ACCENTS[document.documentElement.dataset.accent] || ACCENTS.cyan;
 let themeCache = null;
 function TC() {
-  const d = document.documentElement.dataset, th = d.theme || "dark", key = th + "|" + (d.bed || "") + "|" + (d.accent || "");
+  const d = document.documentElement.dataset, th = d.theme || "dark", key = [th, d.bed, d.bedcol, d.accent, d.marks].join("|");
   if (themeCache && themeCache.key === key) return themeCache;
   const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue("--" + n).trim();
   const c = { key, th, dark: th !== "light" };
@@ -568,15 +571,8 @@ function shownColour(hex) {
   if (L < 0.5) { const m = x => Math.round(x + (255 - x) * 0.4); return `rgb(${m(r)},${m(g)},${m(b)})`; }
   return hex;
 }
-// ---------- build plate look: bed colour, texture, our markings ----------
-let plateTex = null, logoImg = null, logoCol = null;
-function plateTexture(g) {
-  if (plateTex) return plateTex;
-  const c = document.createElement("canvas"); c.width = c.height = 160; const q = c.getContext("2d");
-  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 2600; i++) { q.fillStyle = rnd() < 0.5 ? "rgba(255,255,255,.10)" : "rgba(0,0,0,.10)"; q.fillRect(rnd() * 160, rnd() * 160, 1, 1); }
-  return plateTex = g.createPattern(c, "repeat");
-}
+// ---------- bed look: paper colour and our watermarks ----------
+let logoImg = null, logoCol = null;
 function plateLogo(col) {
   if (logoImg && logoCol === col) return logoImg.complete && logoImg.naturalWidth ? logoImg : null;
   const src = document.querySelector(".logo svg"); if (!src) return null;
@@ -589,13 +585,15 @@ function drawPlate(g, rect, M, k, C) {
   const B = C.bedDef, [x, y, w, h] = rect(0, 0, M.bedW, M.bedH);
   g.save(); g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, Math.min(6, 4 * k)) : g.rect(x, y, w, h); g.clip();
   g.fillStyle = B.bed; g.fillRect(x, y, w, h);
-  if (B.texture) { g.fillStyle = plateTexture(g); g.fillRect(x, y, w, h); }
-  // faint markings: logo in the centre, name along the left edge reading up
-  const img = plateLogo(B.mark), s = Math.min(w, h) * 0.34;
-  if (img) { g.globalAlpha = B.markA; g.drawImage(img, x + w / 2 - s / 2, y + h / 2 - s / 2, s, s); }
-  g.globalAlpha = B.textA; g.fillStyle = B.mark; g.font = `${Math.max(8, 5 * k)}px Silkscreen, monospace`; g.textBaseline = "top";
-  g.translate(x + 3 * k, y + h - 8 * k); g.rotate(-Math.PI / 2);
-  g.fillText(isMini(M) ? "A1 PLOTTER - MINI" : "A1 PLOTTER", 0, 0);
+  // faint watermarks (display only): logo in the centre, name along the left edge reading up, centred top to bottom
+  if (B.marks) {
+    const img = plateLogo(B.mark), s = Math.min(w, h) * 0.34;
+    if (img) { g.globalAlpha = B.markA; g.drawImage(img, x + w / 2 - s / 2, y + h / 2 - s / 2, s, s); }
+    g.globalAlpha = B.textA; g.fillStyle = B.mark; g.font = `${Math.max(8, 5 * k)}px Silkscreen, monospace`;
+    g.textBaseline = "top"; g.textAlign = "center";
+    g.translate(x + 3 * k, y + h / 2); g.rotate(-Math.PI / 2);
+    g.fillText(isMini(M) ? "A1 PLOTTER - MINI" : "A1 PLOTTER", 0, 0);
+  }
   g.restore(); g.globalAlpha = 1;
 }
 const RUL = 22;                       // ruler band, px
@@ -1770,8 +1768,11 @@ function themeUI() {
   $("themeBtn").innerHTML = dark ? SUN : MOON;
   $("themeBtn").dataset.tip = dark ? "Light theme" : "Dark theme";
   $("themeBtn").setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
-  for (const [grp, val] of [["dispTheme", d.theme || "dark"], ["dispAccent", d.accent || "cyan"], ["dispBed", d.bed || "bronze"]])
+  for (const [grp, val] of [["dispTheme", d.theme || "dark"], ["dispAccent", d.accent || "cyan"], ["dispBed", d.bed || "light"]])
     for (const b of $(grp).querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.v === val ? "true" : "false");
+  $("bedCol").value = /^#[0-9a-f]{6}$/i.test(d.bedcol || "") ? d.bedcol : "#e8f0ff";
+  $("bedColSw").style.background = $("bedCol").value;
+  $("dispMarks").checked = d.marks !== "off";
 }
 // display settings live on <html data-…> and in localStorage
 function setDisplay(key, val) {
@@ -1782,6 +1783,9 @@ function setDisplay(key, val) {
 $("themeBtn").onclick = () => setDisplay("theme", document.documentElement.dataset.theme === "light" ? "dark" : "light");
 for (const [grp, key] of [["dispTheme", "theme"], ["dispAccent", "accent"], ["dispBed", "bed"]])
   for (const b of $(grp).querySelectorAll("button")) b.onclick = () => setDisplay(key, b.dataset.v);
+$("bedCol").addEventListener("input", () => { document.documentElement.dataset.bedcol = $("bedCol").value; try { localStorage.setItem("a1plotter-bedcol", $("bedCol").value); } catch (e) {} setDisplay("bed", "custom"); });
+$("dispBed").querySelector('[data-v=custom]').onclick = () => { setDisplay("bed", "custom"); $("bedCol").click(); };
+$("dispMarks").onchange = () => setDisplay("marks", $("dispMarks").checked ? "on" : "off");
 const dispDlg = $("dispDlg");
 $("dispBtn").onclick = () => { closeMenus(); dispDlg.showModal(); };
 $("dispClose").onclick = $("dispDone").onclick = () => dispDlg.close();

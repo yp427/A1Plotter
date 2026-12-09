@@ -8,8 +8,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&family=Silkscreen&display=swap" rel="stylesheet">
-<script>try { const d = document.documentElement.dataset, ok = { theme: ["dark", "light"], accent: ["cyan", "green", "teal"], bed: ["bronze", "light", "dark"] };
-  for (const k in ok) { const v = localStorage.getItem("a1plotter-" + k); if (ok[k].includes(v)) d[k] = v; } } catch (e) {}</script>
+<script>try { const d = document.documentElement.dataset, ok = { theme: ["dark", "light"], accent: ["cyan", "green", "teal"], bed: ["light", "paper", "dark", "custom"], marks: ["on", "off"] };
+  for (const k in ok) { const v = localStorage.getItem("a1plotter-" + k); if (ok[k].includes(v)) d[k] = v; }
+  const c = localStorage.getItem("a1plotter-bedcol"); if (/^#[0-9a-f]{6}$/i.test(c || "")) d.bedcol = c; } catch (e) {}</script>
 <style>
   :root, [data-theme=dark] {
     --bg:#08070f; --panel:#110f1c; --panel2:#17142a; --line:#262238; --line2:#3a3456; --text:#f1eefc; --mute:#9c96b3;
@@ -33,6 +34,10 @@
   .seg3 { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:6px; }
   .seg3 button { font-weight:700; color:var(--mute); display:flex; align-items:center; justify-content:center; gap:7px; }
   .seg3 button[aria-pressed=true], #dispTheme button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:var(--soft); }
+  .seg4 { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-top:6px; }
+  .seg4 button { font-weight:700; color:var(--mute); display:flex; align-items:center; justify-content:center; gap:7px; padding-left:4px; padding-right:4px; }
+  .seg4 button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:var(--soft); }
+  .seg4 .sw2 { width:12px; height:12px; border-radius:3px; flex-shrink:0; box-shadow:0 0 0 1px var(--line2); }
   .seg3 .sw { width:12px; height:12px; border-radius:50%; flex-shrink:0; box-shadow:0 0 0 1px var(--line2); }
   .seg3 .sw2 { width:12px; height:12px; border-radius:3px; flex-shrink:0; box-shadow:0 0 0 1px var(--line2); }
   * { box-sizing: border-box; }
@@ -623,12 +628,15 @@
       <button data-v="teal" aria-pressed="false"><span class="sw" style="background:linear-gradient(90deg,#5eead4 50%,#a78bfa 50%)"></span>Arcade Teal</button>
     </div>
     <h4>Bed</h4>
-    <div class="seg3" id="dispBed">
-      <button data-v="bronze" aria-pressed="true"><span class="sw2" style="background:#6f6352"></span>Bronze</button>
-      <button data-v="light" aria-pressed="false"><span class="sw2" style="background:#ffffff"></span>Light</button>
+    <div class="seg4" id="dispBed">
+      <button data-v="light" aria-pressed="true"><span class="sw2" style="background:#ffffff"></span>White</button>
+      <button data-v="paper" aria-pressed="false"><span class="sw2" style="background:#f4efe3"></span>Off-white</button>
       <button data-v="dark" aria-pressed="false"><span class="sw2" style="background:#0c0b18"></span>Dark</button>
+      <button data-v="custom" aria-pressed="false"><span class="sw2" id="bedColSw"></span>Custom</button>
     </div>
-    <div class="tip">Bronze and Light show ink in its real colour. Dark shows black ink light so it stays visible.</div>
+    <input type="color" id="bedCol" value="#e8f0ff" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="dispMarks" checked> Watermarks (logo and name on the bed)</label>
+    <div class="tip">Display only: the bed colour and watermarks don't change the plot. On a dark bed, black ink shows light so it stays visible.</div>
   </div>
   <div class="dlgFoot"><button id="dispDone">Done</button></div>
 </dialog>
