@@ -8,7 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&family=Silkscreen&display=swap" rel="stylesheet">
-<script>try { const t = localStorage.getItem("a1plotter-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<script>try { const d = document.documentElement.dataset, ok = { theme: ["dark", "light"], accent: ["cyan", "green", "teal"], bed: ["bronze", "light", "dark"] };
+  for (const k in ok) { const v = localStorage.getItem("a1plotter-" + k); if (ok[k].includes(v)) d[k] = v; } } catch (e) {}</script>
 <style>
   :root, [data-theme=dark] {
     --bg:#08070f; --panel:#110f1c; --panel2:#17142a; --line:#262238; --line2:#3a3456; --text:#f1eefc; --mute:#9c96b3;
@@ -24,6 +25,16 @@
     --star:#dcd8ea; --star2:#c9c3dd; --ink:#15121f; --unr1:rgba(192,38,61,.05); --unr2:rgba(192,38,61,.16); --shadow:0 12px 36px rgba(30,20,60,.16);
     color-scheme: light;
   }
+  /* colour themes (accent pairs), dark and light */
+  [data-accent=green] { --accent:#7dff9a; --on:#04170a; --accent2:#ff5fd2; --soft:rgba(125,255,154,.11); --glow:rgba(125,255,154,.30); }
+  [data-accent=teal]  { --accent:#5eead4; --on:#03171a; --accent2:#a78bfa; --soft:rgba(94,234,212,.11); --glow:rgba(94,234,212,.30); }
+  [data-theme=light][data-accent=green] { --accent:#2f8a45; --on:#ffffff; --accent2:#b0279a; --soft:rgba(47,138,69,.10); --glow:rgba(47,138,69,0); }
+  [data-theme=light][data-accent=teal]  { --accent:#0f8072; --on:#ffffff; --accent2:#6d3fd6; --soft:rgba(15,128,114,.10); --glow:rgba(15,128,114,0); }
+  .seg3 { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:6px; }
+  .seg3 button { font-weight:700; color:var(--mute); display:flex; align-items:center; justify-content:center; gap:7px; }
+  .seg3 button[aria-pressed=true], #dispTheme button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:var(--soft); }
+  .seg3 .sw { width:12px; height:12px; border-radius:50%; flex-shrink:0; box-shadow:0 0 0 1px var(--line2); }
+  .seg3 .sw2 { width:12px; height:12px; border-radius:3px; flex-shrink:0; box-shadow:0 0 0 1px var(--line2); }
   * { box-sizing: border-box; }
   body { margin:0; font: 14px/1.4 "Nunito", system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--text); background:var(--bg); }
   .mono { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; }
@@ -265,6 +276,7 @@
     <span class="sz">SIZE <b id="sSize">–</b></span><span>LINE <b id="sDraw">–</b></span><span>LIFTS <b id="sLifts">–</b></span><span>TIME <b id="sTime">–</b></span>
   </div>
   <span class="status" id="sStatus" data-tip-pos="below"></span>
+  <button class="ibtn" id="dispBtn" aria-label="Display options" data-tip="Display options" data-tip-pos="below"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 2a7 7 0 100 14c1 0 1.4-.7 1.1-1.5-.4-1 .2-2 1.3-2H13a3 3 0 003-3C16 5.6 13 2 9 2z" stroke-linejoin="round"/><circle cx="5.5" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="5" r="1" fill="currentColor" stroke="none"/><circle cx="11.5" cy="5.5" r="1" fill="currentColor" stroke="none"/></svg></button>
   <button class="ibtn" id="themeBtn" aria-label="Switch to light theme" data-tip="Light theme" data-tip-pos="below"></button>
   <button class="ibtn" id="machBtn" aria-label="Machine and print settings" data-tip="Machine and print settings" data-tip-pos="below"><svg viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 5h4M11 5h4M3 13h8M15 13h0"/><circle cx="9" cy="5" r="2"/><circle cx="13" cy="13" r="2"/></svg></button>
   <button id="exportBtn" disabled><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.5v8M3.5 6L7 9.5 10.5 6M2 12.5h10" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg><span id="exportLab">Export .gcode.3mf</span></button>
@@ -599,6 +611,27 @@
     <button class="revert" data-revert="penSec">Revert to defaults</button>
   </div>
 </div>
+<dialog id="dispDlg" aria-labelledby="dispTitle">
+  <div class="dlgHead"><h3 id="dispTitle">Display options</h3><button class="ibtn" id="dispClose" aria-label="Close"><svg viewBox="0 0 14 14" aria-hidden="true" style="width:14px;height:14px"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+  <div class="dlgBody">
+    <h4>Theme</h4>
+    <div class="seg2" id="dispTheme"><button data-v="dark" aria-pressed="true">Dark</button><button data-v="light" aria-pressed="false">Light</button></div>
+    <h4>Colour</h4>
+    <div class="seg3" id="dispAccent">
+      <button data-v="cyan" aria-pressed="true"><span class="sw" style="background:linear-gradient(90deg,#4de8ff 50%,#ffb020 50%)"></span>CRT Cyan</button>
+      <button data-v="green" aria-pressed="false"><span class="sw" style="background:linear-gradient(90deg,#7dff9a 50%,#ff5fd2 50%)"></span>Invader Green</button>
+      <button data-v="teal" aria-pressed="false"><span class="sw" style="background:linear-gradient(90deg,#5eead4 50%,#a78bfa 50%)"></span>Arcade Teal</button>
+    </div>
+    <h4>Bed</h4>
+    <div class="seg3" id="dispBed">
+      <button data-v="bronze" aria-pressed="true"><span class="sw2" style="background:#6f6352"></span>Bronze</button>
+      <button data-v="light" aria-pressed="false"><span class="sw2" style="background:#ffffff"></span>Light</button>
+      <button data-v="dark" aria-pressed="false"><span class="sw2" style="background:#0c0b18"></span>Dark</button>
+    </div>
+    <div class="tip">Bronze and Light show ink in its real colour. Dark shows black ink light so it stays visible.</div>
+  </div>
+  <div class="dlgFoot"><button id="dispDone">Done</button></div>
+</dialog>
 <dialog id="machDlg" aria-labelledby="machTitle">
   <div class="dlgHead"><h3 id="machTitle">Machine and print settings</h3><button class="ibtn" id="machClose" aria-label="Close"><svg viewBox="0 0 14 14" aria-hidden="true" style="width:14px;height:14px"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
   <div class="dlgBody">

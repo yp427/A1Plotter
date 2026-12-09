@@ -526,17 +526,33 @@ function plotChecks(strokes, P, seconds) {
 plotChecks.last = { hot: [], warn: false, text: "" };
 
 // ---------- preview ----------
-// theme colours for the canvas, read from the page's CSS variables
+// theme colours for the canvas, read from the page's CSS variables; the bed's own colours come from the chosen bed
+// accent colours of each colour theme, dark and light mode (the bed uses them to suit its own colour)
+const ACCENTS = {
+  cyan:  { d: ["#4de8ff", "#ffb020"], l: ["#0784a3", "#b45309"] },
+  green: { d: ["#7dff9a", "#ff5fd2"], l: ["#2f8a45", "#b0279a"] },
+  teal:  { d: ["#5eead4", "#a78bfa"], l: ["#0f8072", "#6d3fd6"] },
+};
+const BEDS = {
+  bronze: { name: "Bronze", bed: "#6f6352", grid: "rgba(255,240,210,.07)", gridMajor: "rgba(255,240,210,.16)", mark: "#e6c98a", markA: 0.18, textA: 0.34,
+            mode: "d", warn: "#ff6b81", unr1: "rgba(255,80,110,.10)", unr2: "rgba(255,80,110,.26)", texture: true, lift: false },
+  light:  { name: "Light", bed: "#ffffff", grid: "rgba(0,0,0,.045)", gridMajor: "rgba(0,0,0,.11)", mark: "#15121f", markA: 0.06, textA: 0.16,
+            mode: "l", warn: "#c0263d", unr1: "rgba(192,38,61,.05)", unr2: "rgba(192,38,61,.16)", texture: false, lift: false },
+  dark:   { name: "Dark", bed: "#0c0b18", grid: "rgba(255,255,255,.045)", gridMajor: "rgba(255,255,255,.10)", mark: "#f1eefc", markA: 0.07, textA: 0.16,
+            mode: "d", warn: "#ff6b81", unr1: "rgba(255,80,110,.07)", unr2: "rgba(255,80,110,.20)", texture: false, lift: true, ink: "#f1eefc" },
+};
+const curBed = () => BEDS[document.documentElement.dataset.bed] || BEDS.bronze;
+const curAccent = () => ACCENTS[document.documentElement.dataset.accent] || ACCENTS.cyan;
 let themeCache = null;
 function TC() {
-  const th = document.documentElement.dataset.theme || "dark";
-  if (themeCache && themeCache.th === th) return themeCache;
+  const d = document.documentElement.dataset, th = d.theme || "dark", key = th + "|" + (d.bed || "") + "|" + (d.accent || "");
+  if (themeCache && themeCache.key === key) return themeCache;
   const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue("--" + n).trim();
-  const c = { th, dark: th !== "light" };
-  for (const n of ["bg", "panel", "panel2", "line", "line2", "text", "mute", "accent", "accent2", "warn", "bed", "grid", "gridMajor", "star", "star2", "ink", "unr1", "unr2", "glow"]) c[n] = v(n);
-  // the bed stays white paper on both themes: everything drawn on it uses the light theme's colours
-  Object.assign(c, { bed: "#ffffff", grid: "rgba(0,0,0,.045)", gridMajor: "rgba(0,0,0,.11)", ink: "#15121f",
-    accent: "#0784a3", accent2: "#b45309", warn: "#c0263d", unr1: "rgba(192,38,61,.05)", unr2: "rgba(192,38,61,.16)" });
+  const c = { key, th, dark: th !== "light" };
+  for (const n of ["bg", "panel", "panel2", "line", "line2", "text", "mute", "accent", "accent2", "warn", "star", "star2", "glow"]) c[n] = v(n);
+  // everything drawn on the bed uses colours that suit the bed, whatever the page theme
+  const B = curBed(), A = curAccent()[B.mode];
+  Object.assign(c, { bedDef: B, bed: B.bed, grid: B.grid, gridMajor: B.gridMajor, warn: B.warn, unr1: B.unr1, unr2: B.unr2, accent: A[0], accent2: A[1], ink: B.ink });
   const pc = document.createElement("canvas"); pc.width = pc.height = 10;
   const pg = pc.getContext("2d"); pg.fillStyle = c.unr1; pg.fillRect(0, 0, 10, 10);
   pg.strokeStyle = c.unr2; pg.lineWidth = 2; pg.beginPath();
@@ -544,8 +560,44 @@ function TC() {
   pg.stroke(); c.hatchCanvas = pc; c.hatch = null;
   return themeCache = c;
 }
-// preview colour of an item: its real ink colour on both themes (the bed is always white)
-function shownColour(hex) { return hex; }
+// preview colour of an item: real ink colours, except on the dark bed, where near-black shows light and dark colours are lifted
+function shownColour(hex) {
+  const B = curBed(); if (!B.lift || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const [r, g, b] = hexRgb(hex), L = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (L < 0.2) return B.ink;
+  if (L < 0.5) { const m = x => Math.round(x + (255 - x) * 0.4); return `rgb(${m(r)},${m(g)},${m(b)})`; }
+  return hex;
+}
+// ---------- build plate look: bed colour, texture, our markings ----------
+let plateTex = null, logoImg = null, logoCol = null;
+function plateTexture(g) {
+  if (plateTex) return plateTex;
+  const c = document.createElement("canvas"); c.width = c.height = 160; const q = c.getContext("2d");
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 2600; i++) { q.fillStyle = rnd() < 0.5 ? "rgba(255,255,255,.10)" : "rgba(0,0,0,.10)"; q.fillRect(rnd() * 160, rnd() * 160, 1, 1); }
+  return plateTex = g.createPattern(c, "repeat");
+}
+function plateLogo(col) {
+  if (logoImg && logoCol === col) return logoImg.complete && logoImg.naturalWidth ? logoImg : null;
+  const src = document.querySelector(".logo svg"); if (!src) return null;
+  const svg = src.outerHTML.replace("<svg", '<svg width="512" height="512"').replace(/currentColor/g, col).replace(/logoKo/g, "plateKo");
+  logoImg = new Image(); logoCol = col; logoImg.onload = () => draw(machine());
+  logoImg.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg); return null;
+}
+const isMini = M => M.bedW < 220 && M.bedH < 220;
+function drawPlate(g, rect, M, k, C) {
+  const B = C.bedDef, [x, y, w, h] = rect(0, 0, M.bedW, M.bedH);
+  g.save(); g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, Math.min(6, 4 * k)) : g.rect(x, y, w, h); g.clip();
+  g.fillStyle = B.bed; g.fillRect(x, y, w, h);
+  if (B.texture) { g.fillStyle = plateTexture(g); g.fillRect(x, y, w, h); }
+  // faint markings: logo in the centre, name along the left edge reading up
+  const img = plateLogo(B.mark), s = Math.min(w, h) * 0.34;
+  if (img) { g.globalAlpha = B.markA; g.drawImage(img, x + w / 2 - s / 2, y + h / 2 - s / 2, s, s); }
+  g.globalAlpha = B.textA; g.fillStyle = B.mark; g.font = `${Math.max(8, 5 * k)}px Silkscreen, monospace`; g.textBaseline = "top";
+  g.translate(x + 3 * k, y + h - 8 * k); g.rotate(-Math.PI / 2);
+  g.fillText(isMini(M) ? "A1 PLOTTER - MINI" : "A1 PLOTTER", 0, 0);
+  g.restore(); g.globalAlpha = 1;
+}
 const RUL = 22;                       // ruler band, px
 let view = { z: 1, px: 0, py: 0 };    // zoom and pan of the bed view
 function layout(M, W, H) {
@@ -568,7 +620,7 @@ function draw(M) {
   // stars
   for (const st of STARS) { g.fillStyle = st.b ? C.star2 : C.star; g.fillRect(Math.round(st.x * W), Math.round(st.y * H), st.z, st.z); }
   const rect = (x0, y0, x1, y1) => { const [a, b] = T({ x: x0, y: y1 }), [c, d] = T({ x: x1, y: y0 }); return [a, b, c - a, d - b]; };
-  g.fillStyle = C.bed; g.fillRect(...rect(0, 0, M.bedW, M.bedH));
+  drawPlate(g, rect, M, k, C);
   // grid: 10 mm, stronger every 50 mm
   for (const [step, col] of [[10, C.grid], [50, C.gridMajor]]) {
     g.strokeStyle = col; g.lineWidth = 1; g.beginPath();
@@ -1714,17 +1766,26 @@ dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
 const SUN = '<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="3.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M9 1.5v2M9 14.5v2M1.5 9h2M14.5 9h2M3.7 3.7l1.4 1.4M12.9 12.9l1.4 1.4M3.7 14.3l1.4-1.4M12.9 5.1l1.4-1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 const MOON = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M14.5 11.2A6.5 6.5 0 016.8 3.5a6.5 6.5 0 107.7 7.7z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/></svg>';
 function themeUI() {
-  const dark = document.documentElement.dataset.theme !== "light";
+  const d = document.documentElement.dataset, dark = d.theme !== "light";
   $("themeBtn").innerHTML = dark ? SUN : MOON;
   $("themeBtn").dataset.tip = dark ? "Light theme" : "Dark theme";
   $("themeBtn").setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+  for (const [grp, val] of [["dispTheme", d.theme || "dark"], ["dispAccent", d.accent || "cyan"], ["dispBed", d.bed || "bronze"]])
+    for (const b of $(grp).querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.v === val ? "true" : "false");
 }
-$("themeBtn").onclick = () => {
-  const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-  document.documentElement.dataset.theme = t;
-  try { localStorage.setItem("a1plotter-theme", t); } catch (e) {}
+// display settings live on <html data-…> and in localStorage
+function setDisplay(key, val) {
+  document.documentElement.dataset[key] = val;
+  try { localStorage.setItem("a1plotter-" + key, val); } catch (e) {}
   themeCache = null; themeUI(); renderList(); draw(machine());
-};
+}
+$("themeBtn").onclick = () => setDisplay("theme", document.documentElement.dataset.theme === "light" ? "dark" : "light");
+for (const [grp, key] of [["dispTheme", "theme"], ["dispAccent", "accent"], ["dispBed", "bed"]])
+  for (const b of $(grp).querySelectorAll("button")) b.onclick = () => setDisplay(key, b.dataset.v);
+const dispDlg = $("dispDlg");
+$("dispBtn").onclick = () => { closeMenus(); dispDlg.showModal(); };
+$("dispClose").onclick = $("dispDone").onclick = () => dispDlg.close();
+dispDlg.addEventListener("click", e => { if (e.target === dispDlg) dispDlg.close(); });
 $("sideBtn").onclick = () => document.body.classList.toggle("sideOpen");
 themeUI(); zoomUI(); simUI(); penUI();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => draw(machine()));
