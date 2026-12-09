@@ -711,9 +711,16 @@ function stats(M) {
 const LIMITS = { coverFine: 2.6, coverMarker: 1.6, markerW: 0.6, longH: 3, veryLongH: 8 };
 const fmtDur = sec => { const m = Math.round(sec / 60); return m < 120 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 function plotChecks(strokes, P, seconds) {
-  const lim = P.penW >= LIMITS.markerW ? LIMITS.coverMarker : LIMITS.coverFine;
-  // shade passes (pass 2+) are layering on purpose, capped by the pen's shade count: they don't count as heavy ink
-  const cov = Fill.coverage(strokes.filter(st => !st.pass), P.penW, 3), hot = cov.max > lim ? cov.cellsOver(lim) : [];
+  // checked per plate (each pen on its own): plates overlap on purpose at the trap between inks.
+  // Shade passes (pass 2+) are layering on purpose, capped by the pen's shade count: they don't count as heavy ink.
+  const groups = result.parts && result.parts.length ? plateList().map(pl => ({ st: pl.strokes, P: pl.pen })) : [{ st: strokes, P }];
+  let hot = [], cov = { max: 0, cell: 3 }, lim = 0;
+  for (const g of groups) {
+    const l = g.P.penW >= LIMITS.markerW ? LIMITS.coverMarker : LIMITS.coverFine, c = Fill.coverage(g.st.filter(st => !st.pass), g.P.penW, 3);
+    if (c.max > l) hot = hot.concat(c.cellsOver(l));
+    if (c.max / l > (cov.max / (lim || 1))) { cov = c; lim = l; P = g.P; }
+  }
+  if (!lim) lim = P.penW >= LIMITS.markerW ? LIMITS.coverMarker : LIMITS.coverFine;
   const long = seconds > LIMITS.longH * 3600, veryLong = seconds > LIMITS.veryLongH * 3600;
   const tips = [];
   if (hot.length) tips.push(`Heavy ink: up to ${cov.max.toFixed(1)} layers in one spot (limit ${lim} for a ${P.penW} mm pen), marked on the preview. It can soak through or tear the paper: lower the fill density or passes, or scale a pattern up.`);
@@ -1751,6 +1758,7 @@ function exportUI() {
   $("exportBtn").disabled = !result.strokes.length;
   $("exportBtn").classList.toggle("blocked", blocked);
   const nPl = result.strokes.length ? plateList().length : 0;
+  planUI();
   $("exportBtn").dataset.tip = !items.length ? "Load a drawing to export" : window.__exportBlocked ? "Part of the drawing is outside the plotting area" : nPl > 1 ? `Build the file for Bambu Studio: ${nPl} plates, one per pen and colour` : "Build the file for Bambu Studio";
   $("exportBtn").dataset.tipPos = "below";
 }
@@ -1795,6 +1803,62 @@ function exportOptions() {
   return { title: "A1 Plotter export", machine: { centre: M.centre, offX: M.machOffX, offY: M.machOffY, area: M.area },
     print: { placement: $("placement").checked }, plates: plateList() };
 }
+// ---------- plot plan: what the export will do, as a live chip and a dialog before export ----------
+// Shown when there's something to explain: 2+ plates, shade passes or a mask. Tips the user turned off are kept in
+// localStorage; Display options → Show all tips again brings them all back.
+const TIPS_KEY = "a1plotter-tips-off";
+const tipsOff = () => { try { return new Set(JSON.parse(localStorage.getItem(TIPS_KEY) || "[]")); } catch (e) { return new Set(); } };
+const tipOff = k => tipsOff().has(k);
+function setTipOff(k, off) { const t = tipsOff(); off ? t.add(k) : t.delete(k); try { localStorage.setItem(TIPS_KEY, JSON.stringify([...t])); } catch (e) {} tipsUI(); }
+function tipsUI() { const n = tipsOff().size; $("tipsReset").disabled = !n; $("tipsNote").textContent = n ? `${n} tip${n > 1 ? "s" : ""} turned off. This brings them back.` : "No tips turned off."; }
+$("tipsReset").onclick = () => { try { localStorage.removeItem(TIPS_KEY); } catch (e) {} tipsUI(); };
+function plotPlan() {
+  if (!result.strokes.length) return null;
+  const M = machine(), start = { x: M.centre.x - M.offX, y: M.centre.y - M.offY };
+  const plates = plateList().map(pl => {
+    const passes = pl.strokes.reduce((m, st) => Math.max(m, st.pass || 1), 1);
+    const sec = Fill.stats(pl.strokes, pl.pen, start).seconds + 90;
+    return { ...pl, passes, sec };
+  });
+  const masks = items.filter(it => it.visible && it.set.maskOn);
+  const maxPasses = Math.max(...plates.map(p => p.passes));
+  return { plates, masks, maxPasses, needed: plates.length > 1 || maxPasses > 1 || masks.length > 0 };
+}
+const passWords = n => n === 1 ? "1 pass" : n === 2 ? "2 passes: the darker part gets a second pass, crossing the first" : `${n} passes: darker parts get more passes, each crossing the last`;
+function planUI() {
+  const P = plotPlan(), chip = $("planChip");
+  if (!P || !P.needed) { chip.hidden = true; return; }
+  chip.hidden = false;
+  $("planLab").textContent = `${P.plates.length} plate${P.plates.length > 1 ? "s" : ""}` + (P.maxPasses > 1 ? ` · ${P.maxPasses} passes` : "") + (P.masks.length ? " · mask" : "");
+  chip.dataset.tip = P.plates.map((p, i) => `${i + 1}. ${colourName(p.colour)}, ${p.penName}: ${p.passes} pass${p.passes > 1 ? "es" : ""}`).join("  ·  ") + "  (click for the full plan)";
+}
+let planResolve = null;
+function openPlan(forExport) {
+  const P = plotPlan(); if (!P) return Promise.resolve(true);
+  const ol = $("planList"); ol.innerHTML = "";
+  for (const p of P.plates) {
+    const li = document.createElement("li"), mins = Math.max(1, Math.round(p.sec / 60));
+    li.innerHTML = `<span class="sw" style="background:${p.colour}"></span><b>${colourName(p.colour)}</b> with ${p.penName}<span class="sub">${passWords(p.passes)} · about ${mins} min</span>`;
+    ol.appendChild(li);
+  }
+  const how = [];
+  if (P.plates.length > 1) how.push("In Bambu Studio, use Print plate on each plate in this order. Swap the pen between plates and keep the paper where it is.");
+  else how.push("One plate: open the file in Bambu Studio and Send.");
+  if (P.maxPasses > 1) how.push("Extra passes use the same pen, one after another on the same plate: no pen swap.");
+  if (P.masks.length) how.push(`${P.masks.length > 1 ? P.masks.length + " masks trim" : "A mask trims"} the drawing below ${P.masks.length > 1 ? "them" : "it"}${P.masks.some(m => !m.set.maskDraw) ? "; a mask that isn't drawn plots nothing itself" : ""}.`);
+  $("planHow").textContent = how.join(" ");
+  $("planTitle").textContent = `Your plot: ${P.plates.length} plate${P.plates.length > 1 ? "s" : ""}`;
+  $("planSkipRow").hidden = !forExport; $("planSkip").checked = false;
+  $("planBack").textContent = forExport ? "Go back" : "Close"; $("planGo").hidden = !forExport;
+  $("planDlg").showModal();
+  return new Promise(res => { planResolve = res; });
+}
+function closePlan(ok) { if ($("planSkip").checked && ok) setTipOff("exportPlan", true); $("planDlg").close(); const r = planResolve; planResolve = null; if (r) r(ok); }
+$("planGo").onclick = () => closePlan(true);
+$("planBack").onclick = $("planClose").onclick = () => closePlan(false);
+$("planDlg").addEventListener("cancel", () => { const r = planResolve; planResolve = null; if (r) r(false); });
+$("planChip").onclick = () => { closeMenus(); openPlan(false); };
+
 // short-lived note under the top bar; editing clears it too
 let noteT = null;
 function flashNote(msg, ms = 5000) { $("expNote").textContent = msg; clearTimeout(noteT); noteT = setTimeout(() => { $("expNote").textContent = ""; }, ms); }
@@ -1806,6 +1870,8 @@ $("exportBtn").onclick = async () => {
   // over a practical limit: the first click explains, a second click within 20 s exports anyway
   if (plotChecks.last.warn && !(exportAck && Date.now() - exportAck < 20000)) { exportAck = Date.now(); flashNote(plotChecks.last.text + " Press Export again to export anyway.", 20000); return; }
   exportAck = 0;
+  const plan = plotPlan();
+  if (plan && plan.needed && !tipOff("exportPlan") && !(await openPlan(true))) return;
   const btn = $("exportBtn"); btn.disabled = true; $("exportLab").textContent = "Building…";
   $("expWarn").textContent = "";
   try {
@@ -2278,7 +2344,7 @@ $("bedCol").addEventListener("input", () => { document.documentElement.dataset.b
 $("dispBed").querySelector('[data-v=custom]').onclick = () => { setDisplay("bed", "custom"); $("bedCol").click(); };
 $("dispMarks").onchange = () => setDisplay("marks", $("dispMarks").checked ? "on" : "off");
 const dispDlg = $("dispDlg");
-$("dispBtn").onclick = () => { closeMenus(); dispDlg.showModal(); };
+$("dispBtn").onclick = () => { closeMenus(); tipsUI(); dispDlg.showModal(); };
 $("dispClose").onclick = $("dispDone").onclick = () => dispDlg.close();
 dispDlg.addEventListener("click", e => { if (e.target === dispDlg) dispDlg.close(); });
 $("sideBtn").onclick = () => document.body.classList.toggle("sideOpen");
