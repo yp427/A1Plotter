@@ -124,15 +124,15 @@ const Fill = (() => {
     if (!(H > 0)) return [];
     const O = [];
     for (const g of occ) { const r = asRegion(g), reg = new Region(r.type, rotAll(r.R, -angle), sp); if (overlap(reg.bb, bb)) O.push(reg); }
-    const n = Math.floor(H / sp + 1e-9), off = (H - n * sp) / 2;
+    const n = o.mid ? 0 : Math.floor(H / sp + 1e-9), off = o.mid ? H / 2 : (H - n * sp) / 2;
     const rows = [];
     for (let i = 0; i <= n; i++) {
       let y = bb.y0 + off + i * sp;
       y = Math.min(Math.max(y, bb.y0 + 1e-6), bb.y1 - 1e-6);
-      let keep = G.intervals(y, o.inset).map(([a, b]) => [a.x + a.t, b.x - b.t]).filter(([a, b]) => b > a);
+      let keep = G.intervals(y, o.mid ? Math.min(o.inset, H / 4) : o.inset).map(([a, b]) => [a.x + a.t, b.x - b.t]).filter(([a, b]) => b > a);
       const cut = [];
       for (const oc of O) { if (y <= oc.bb.y0 || y >= oc.bb.y1) continue; for (const [a, b] of oc.intervals(y, o.inset)) cut.push([a.x - a.t, b.x + b.t]); }
-      keep = subtract(keep, cut).filter(([a, b]) => b - a >= o.minPiece);
+      keep = subtract(keep, cut).filter(([a, b]) => b - a >= (o.mid ? 0.05 : o.minPiece));
       rows.push(keep.map(([a, b]) => [{ x: a, y }, { x: b, y }]));
     }
     // link: straight move crosses no edge of the shape or of anything on top (its ends are inside the shape, outside the rest)
@@ -180,6 +180,7 @@ const Fill = (() => {
 
   // nearest-neighbour ordering; open paths may be reversed, closed ones keep their start
   function orderStrokes(strokes, start) {
+    if (strokes.length > 1500) return orderGrid(strokes, start);
     const out = [], left = strokes.slice();
     let pos = start;
     while (left.length) {
@@ -198,36 +199,84 @@ const Fill = (() => {
     return out;
   }
 
+  // the same nearest-neighbour ordering with stroke ends bucketed on a grid (tens of thousands of dots)
+  function orderGrid(strokes, start) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const ends = [];
+    strokes.forEach((s, i) => {
+      const a = s.pts[0], b = s.pts[s.pts.length - 1];
+      ends.push({ i, p: a, rev: false }); if (!s.closed && (a.x !== b.x || a.y !== b.y)) ends.push({ i, p: b, rev: true });
+      for (const q of [a, b]) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+    });
+    const cs = Math.max((x1 - x0 + y1 - y0) / Math.sqrt(strokes.length) / 2, 1e-3);
+    const gw = Math.floor((x1 - x0) / cs) + 1, gh = Math.floor((y1 - y0) / cs) + 1, grid = new Map();
+    for (const e of ends) { const k = Math.floor((e.p.y - y0) / cs) * gw + Math.floor((e.p.x - x0) / cs); (grid.get(k) || grid.set(k, []).get(k)).push(e); }
+    const used = new Uint8Array(strokes.length), out = [];
+    let pos = start;
+    for (let n = 0; n < strokes.length; n++) {
+      const ci = Math.min(gw - 1, Math.max(0, Math.floor((pos.x - x0) / cs))), cj = Math.min(gh - 1, Math.max(0, Math.floor((pos.y - y0) / cs)));
+      let best = null, bd = Infinity;
+      for (let r = 0; r <= Math.max(gw, gh); r++) {
+        if (best && (r - 1) * cs > Math.sqrt(bd)) break;
+        for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
+          if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) !== r || i < 0 || j < 0 || i >= gw || j >= gh) continue;
+          const L = grid.get(j * gw + i); if (!L) continue;
+          for (let k = L.length - 1; k >= 0; k--) {
+            const e = L[k]; if (used[e.i]) { L.splice(k, 1); continue; }
+            const d = (e.p.x - pos.x) ** 2 + (e.p.y - pos.y) ** 2;
+            if (d < bd) { bd = d; best = e; }
+          }
+        }
+      }
+      if (!best) break;
+      used[best.i] = 1;
+      const s = strokes[best.i], pts = best.rev ? s.pts.slice().reverse() : s.pts;
+      out.push({ ...s, pts }); pos = pts[pts.length - 1];
+    }
+    return out;
+  }
+
   // shapes: [{rings:[{pts,closed}], filled, paper, stroked}] in mm; stroke shapes carry pieces + loops.
   // s: {pattern:'none'|'hatch'|'cross', penW, density, angle, crossDelta, passes, insetW, outline, connect, oneWay, fillAll, maxLink, minPiece}
+  // point-in-polygon (even-odd) for one ring
+  const inRing = (p, r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i].y > p.y) !== (r[j].y > p.y) && p.x < r[j].x + (p.y - r[j].y) * (r[i].x - r[j].x) / (r[i].y - r[j].y)) c = !c; return c; };
+  // outer rings only (nesting depth 0): "ignore holes"
+  const outerOnly = R => R.filter((r, i) => !R.some((q, j) => j !== i && inRing(r[0], q)));
   function build(shapes, s, start = { x: 71, y: 69 }) {
     const o = { spacing: s.density * s.penW, inset: s.insetW * s.penW, minPiece: s.minPiece ?? 0.5,
                 maxLink: s.connect ? (s.maxLink ?? 3) : 0, oneWay: s.oneWay };
     const closedRings = sh => sh.rings.filter(r => r.pts.length > 2);
-    const fillable = shapes.map(sh => sh.pieces ? !!sh.fillStroke : !sh.paper && (s.fillAll || sh.filled) && closedRings(sh).length > 0);
-    const occludes = shapes.map((sh, i) => fillable[i] || !!sh.pieces || (sh.paper && closedRings(sh).length > 0));
-    const regOf = sh => sh.pieces ? { type: "pieces", R: sh.pieces } : { type: "rings", R: closedRings(sh).map(r => r.pts) };
+    const fillable = shapes.map(sh => sh.pieces ? !!sh.fillStroke : !sh.paper && !sh.occOnly && (s.fillAll || sh.filled) && closedRings(sh).length > 0);
+    const occludes = shapes.map((sh, i) => fillable[i] || !!sh.pieces || ((sh.paper || sh.occOnly) && closedRings(sh).length > 0));
+    const regOf = sh => sh.pieces ? { type: "pieces", R: sh.pieces } : { type: "rings", R: (s.ignoreHoles && !sh.paper && !sh.occOnly ? outerOnly : (x => x))(closedRings(sh).map(r => r.pts)) };
     // bed-frame regions for point tests, built once
     const regs = shapes.map((sh, i) => occludes[i] ? (() => { const g = regOf(sh); return new Region(g.type, g.R, 0.5); })() : null);
+    const OTHER = ["zigzag", "waves", "concentric", "spiral", "swirl", "hilbert", "stipple"].includes(s.pattern);
     const angles = s.pattern === "hatch" ? [s.angle]
                  : s.pattern === "cross" ? (s.passes >= 3 ? [s.angle, s.angle + s.crossDelta, s.angle + s.crossDelta / 2] : [s.angle, s.angle + s.crossDelta])
                  : [];
     const fills = [];
     shapes.forEach((sh, i) => {
       // a filled thick line uses the Fill pattern, or plain hatching when Fill is set to None
-      const ang = sh.pieces && !angles.length ? [s.angle] : angles;
-      if (!fillable[i] || !ang.length) return;
+      const ang = sh.pieces && !angles.length && !OTHER ? [s.angle] : angles;
+      if (!fillable[i] || (!ang.length && !OTHER)) return;
       const own = regOf(sh), bb = regs[i].bb;
       const occ = [];
       for (let j = i + 1; j < shapes.length; j++) if (occludes[j] && overlap(regs[j].bb, bb)) occ.push(regOf(shapes[j]));
-      for (const a of ang) for (const p of hatchRegion(own, occ, a, o)) fills.push({ pts: p, closed: false, kind: "fill" });
+      const n0 = fills.length;
+      if (OTHER) for (const p of Patterns.fill(own, occ, s.pattern, { ...o, penW: s.penW, angle: s.angle, maxLink: o.maxLink * o.spacing, opts: s.opts }))
+        fills.push({ pts: p, closed: false, kind: "fill" });
+      else for (const a of ang) for (const p of hatchRegion(own, occ, a, o)) fills.push({ pts: p, closed: false, kind: "fill" });
+      // small shapes always fill: a shape narrower than the spacing gets one centre line
+      if (s.smallFill && fills.length === n0 && s.pattern !== "none") for (const p of hatchRegion(own, occ, ang[0] ?? s.angle, { ...o, mid: true })) fills.push({ pts: p, closed: false, kind: "fill" });
     });
     const lines = [];
     shapes.forEach((sh, i) => {
       if (sh.pieces) { for (const l of sh.loops) lines.push({ pts: l.closed ? [...l.pts, l.pts[0]] : l.pts, closed: l.closed, kind: "line", shape: i, paperEdge: !!sh.paper }); return; }
       if (sh.strokeReplaced) return;   // the stroke's true outline (its own shape, right after) replaces this shape's lines
+      if (sh.occOnly && !sh.stroked) return;   // a shape of another colour: hides what's under it, draws nothing here
       // ink stroke: always; paper shape: its edge where it lies on ink; ink fill: per Outline / None; no ink at all: nothing
-      const drawOutline = sh.stroked || (sh.paper ? (s.outline || s.pattern === "none") : fillable[i] && (s.pattern === "none" || s.outline));
+      const drawOutline = sh.stroked || (sh.paper || sh.occOnly ? (s.outline || s.pattern === "none") : fillable[i] && (s.pattern === "none" || s.outline));
       if (!drawOutline) return;
       for (const r of sh.rings) {
         if (r.pts.length < 2) continue;
@@ -283,5 +332,5 @@ const Fill = (() => {
     return { draw, travel, lifts, seconds: t };
   }
 
-  return { build, stats, hatchRegion, Region };
+  return { build, stats, hatchRegion, Region, orderStrokes, inRing };
 })();

@@ -22,7 +22,8 @@ template_js = "const PLOTTER_TEMPLATE = " + json.dumps({"entries": entries}, sep
 
 s = open("app.src.html").read()
 for tag, f in [("SVGIMPORT", "svgimport.js"), ("FILL", "fill.js"), ("STROKE", "stroke.js"), ("TRACE", "trace.js"),
-               ("SMOOTH", "smooth.js"), ("THIN", "thin.js"), ("EXPORT", "export.js")]:
+               ("SMOOTH", "smooth.js"), ("THIN", "thin.js"), ("EXPORT", "export.js"), ("PATTERNS", "patterns.js"),
+               ("HERSHEY", "hershey.js"), ("TEXT", "text.js"), ("STIPPLE", "stipple.js"), ("GEN", "gen.js"), ("APP", "app.js")]:
     s = s.replace(f"/*{tag}*/", open(f).read())
 s = s.replace("/*TEMPLATE*/", template_js)
 open("index.html", "w").write(s)

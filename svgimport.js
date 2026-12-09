@@ -185,6 +185,14 @@ const SvgImport = (() => {
     const l = L <= 0.0031308 ? 12.92 * L : 1.055 * L ** (1 / 2.4) - 0.055;      // back to perceived 0..1
     return 1 - a * (1 - l);
   }
+  // paint -> "#rrggbb" for grouping by colour (gradients/patterns count as black ink); null for no paint
+  function paintHex(paint) {
+    if (!paint || paint === "none") return null;
+    const m = /rgba?\(([^)]+)\)/.exec(paint);
+    if (!m) return "#000000";
+    const v = m[1].split(/[\s,\/]+/).filter(Boolean).map(parseFloat);
+    return "#" + v.slice(0, 3).map(c => Math.round(Math.max(0, Math.min(255, c))).toString(16).padStart(2, "0")).join("");
+  }
   const applyM = (m, p) => ({ x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f });
 
   // --- main: parse SVG text; returns { shapes, warnings }. tolMm and fitting done via fit() ---
@@ -223,6 +231,7 @@ const SvgImport = (() => {
         const det = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) || 1;
         const sw = (parseFloat(cs.strokeWidth) || 0) * det;              // stroke width in root user units
         items.push({ subs, m, filled, stroked, fillLum, strokeLum, tag: el.localName, sw,
+                     fillHex: filled ? paintHex(cs.fill) : null, strokeHex: stroked ? paintHex(cs.stroke) : null,
                      cap: cs.strokeLinecap || "butt", join: cs.strokeLinejoin || "miter", miter: parseFloat(cs.strokeMiterlimit) || 4 });
       }
       if (!items.length) throw new Error("No drawable shapes found in this SVG.");
@@ -260,7 +269,7 @@ const SvgImport = (() => {
     const k = place.scale(w, h);                      // mm per user unit
     const cx = place.cx, cy = place.cy;               // centre in pen coords
     const shapes = flat.map(({ it, rings }) => ({
-      filled: it.filled, stroked: it.stroked, fillLum: it.fillLum, strokeLum: it.strokeLum, tag: it.tag, sw: it.sw * k, cap: it.cap, join: it.join, miter: it.miter,
+      filled: it.filled, stroked: it.stroked, fillLum: it.fillLum, strokeLum: it.strokeLum, fillHex: it.fillHex, strokeHex: it.strokeHex, tag: it.tag, sw: it.sw * k, cap: it.cap, join: it.join, miter: it.miter,
       rings: rings.map(r => {
         // a filled shape's subpaths are closed for filling even without Z (SVG fills open subpaths too)
         const pts = r.pts.map(p => ({ x: cx + (p.x - (bx0 + bx1) / 2) * k, y: cy - (p.y - (by0 + by1) / 2) * k }));
