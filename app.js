@@ -842,7 +842,7 @@ function draw(M) {
   $("areaLab").textContent = `PLOTTING AREA ${+(M.area.x1 - M.area.x0).toFixed(1)} × ${+(M.area.y1 - M.area.y0).toFixed(1)} MM`;
   const P = pen(), lw = $("trueW").checked ? Math.max(0.6, P.penW * k) : 1;
   if (drag && drag.h) {        // live drag: outlines of the moving items only; everything recomputes on release
-    for (const part of result.parts) if (!sel.has(part.it.id)) strokePath(g, T, part.strokes, shownColour(itemColour(part.it)), lw);
+    for (const part of result.parts) if (!sel.has(part.it.id)) drawPart(g, T, part, lw);
     g.lineWidth = 1;
     for (const it of selItems()) { g.strokeStyle = shownColour(itemColour(it)); g.beginPath();
       const sh = placeShapes(it, baseOf(it)).shapes, lim = 20000; let n = 0;
@@ -864,7 +864,7 @@ function draw(M) {
     for (const s of result.strokes.slice(0, nT)) { g.moveTo(...T(p)); g.lineTo(...T(s.pts[0])); p = s.pts.at(-1); }
     g.stroke(); g.globalAlpha = 1;
   }
-  if (!simOn) for (const part of result.parts) strokePath(g, T, part.strokes, shownColour(itemColour(part.it)), lw);
+  if (!simOn) for (const part of result.parts) drawPart(g, T, part, lw);
   else drawSim(g, T, lw, C);
   if (result.ghosts && result.ghosts.length && !simOn) {   // masks that aren't drawn: dashed outline, not plotted
     g.save(); g.setLineDash([4, 3]); g.globalAlpha = 0.7;
@@ -919,6 +919,13 @@ function drawRulers(g, M, W, H, ox, oy, k, C) {
   for (let mm = label; mm <= M.bedH + 1e-6; mm += label) { const y = oy - mm * k; if (y < vy0 + 6 || y > vy1) continue; g.fillText(String(mm), left + 1, y - 2); }
   g.strokeStyle = C.line; g.beginPath(); g.moveTo(vx0, top + RUL + .5); g.lineTo(vx1, top + RUL + .5); g.moveTo(left + RUL + .5, vy0); g.lineTo(left + RUL + .5, vy1); g.stroke();
 }
+// shade passes (pass 2, 3) show darker on the preview, so layered values are visible before plotting
+const darken = (hex, f) => "#" + hexRgb(hex).map(v => Math.round(v * (1 - f)).toString(16).padStart(2, "0")).join("");
+function drawPart(g, T, part, lw) {
+  const col = shownColour(itemColour(part.it)), by = new Map();
+  for (const st of part.strokes) { const k = st.pass || 1; if (!by.has(k)) by.set(k, []); by.get(k).push(st); }
+  for (const k of [...by.keys()].sort()) strokePath(g, T, by.get(k), k > 1 ? darken(col.startsWith("#") && col.length === 7 ? col : itemColour(part.it), 0.25 * (k - 1)) : col, lw);
+}
 function strokePath(g, T, strokes, col, lw) {
   g.strokeStyle = col; g.lineWidth = lw; g.lineJoin = "round"; g.lineCap = "round";
   g.beginPath();
@@ -951,7 +958,7 @@ function simIndex() {
 function drawSim(g, T, lw, C) {
   const S = result.strokes, { i, f } = simIndex();
   g.globalAlpha = C.dark ? 0.13 : 0.12;
-  for (const part of result.parts) strokePath(g, T, part.strokes, shownColour(itemColour(part.it)), lw);
+  for (const part of result.parts) drawPart(g, T, part, lw);
   g.globalAlpha = 1;
   let run = [], runCol = null;
   const flush = () => { if (run.length) strokePath(g, T, run, runCol, lw); run = []; };
