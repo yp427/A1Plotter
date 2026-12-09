@@ -4582,6 +4582,15 @@ function openPicker(it, anchor) {
   const grid = document.createElement("div"); grid.className = "grid";
   for (const [n, h] of PALETTE) { const b = document.createElement("button"); b.title = n; b.style.background = h; if (it.colour === h) b.className = "cur"; b.onclick = () => setColour(it, h); grid.appendChild(b); }
   pop.append(orig, grid);
+  // colours already in the drawing (other items' preview colours, e.g. an image's own red), so plates can be matched
+  const pal = new Set(PALETTE.map(([, h]) => h.toLowerCase())), seen = new Set(), used = [];
+  for (const x of items) { if (x === it || !x.visible) continue; const h = itemColour(x).toLowerCase(); if (pal.has(h) || seen.has(h)) continue; seen.add(h); used.push([x.name.split(" – ").pop(), h]); }
+  if (used.length) {
+    const lab = document.createElement("div"); lab.className = "shadeOf"; lab.textContent = "In this drawing";
+    const g2 = document.createElement("div"); g2.className = "grid"; g2.style.marginTop = "6px";
+    for (const [n, h] of used.slice(0, 8)) { const b = document.createElement("button"); b.title = n; b.style.background = h; if ((it.colour || "").toLowerCase() === h) b.className = "cur"; b.onclick = () => setColour(it, h); g2.appendChild(b); }
+    lab.appendChild(g2); pop.appendChild(lab);
+  }
   if (it.src && it.src.split && !isPaperItem(it)) {
     const others = splitMembers(it).filter(x => x !== it && !isPaperItem(x));
     if (others.length) {
