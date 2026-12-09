@@ -46,6 +46,7 @@
   .status { display:flex; align-items:center; gap:7px; font: 11px "JetBrains Mono", monospace; letter-spacing:.08em; text-transform:uppercase; white-space:nowrap; color:var(--mute); }
   .status::before { content:""; width:7px; height:7px; background:currentColor; }
   .status.ok { color:var(--accent); } .status.ok::before { box-shadow:0 0 8px var(--accent); }
+  .status.warn { color:var(--accent2); } .status.warn::before { box-shadow:0 0 8px var(--accent2); }
   .status.bad { color:var(--warn); } .status.bad::before { box-shadow:0 0 8px var(--warn); }
   .status:empty { display:none; }
   .ibtn { width:36px; height:36px; flex-shrink:0; border:1px solid var(--line); background:var(--panel2); border-radius:10px; display:inline-flex; align-items:center; justify-content:center; color:var(--text); padding:0; }
@@ -114,6 +115,7 @@
     background:var(--text); color:var(--bg); font:700 12px/1.2 "Nunito", sans-serif; padding:6px 9px; border-radius:7px; box-shadow:var(--shadow);
   }
   .open[data-tip]::after { display:none !important; }
+  #sStatus[data-tip]:hover::after { white-space:normal; width:340px; left:auto; right:0; transform:none; font-weight:600; line-height:1.35; }
   [data-tip-pos=below]:hover::after, [data-tip-pos=below]:focus-visible::after { left:50%; top:calc(100% + 8px); transform:translateX(-50%); }
   [data-tip-pos=above]:hover::after, [data-tip-pos=above]:focus-visible::after { left:50%; top:auto; bottom:calc(100% + 8px); transform:translateX(-50%); }
   [data-tip-pos=left]:hover::after, [data-tip-pos=left]:focus-visible::after { left:auto; right:calc(100% + 10px); }

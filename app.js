@@ -478,12 +478,32 @@ function stats(M) {
   const m = Math.round(S.seconds / 60);
   $("sTime").textContent = S.seconds < 90 ? `${Math.round(S.seconds)} s` : m < 120 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
   const a = M.area, out = x0 < a.x0 - 1e-6 || y0 < a.y0 - 1e-6 || x1 > a.x1 + 1e-6 || y1 > a.y1 + 1e-6;
-  $("sStatus").textContent = out ? "Outside area" : "Ready";
-  $("sStatus").dataset.tip = out ? "Part of the drawing is outside the plotting area: export blocked" : "Inside the plotting area";
-  $("sStatus").className = "status " + (out ? "bad" : "ok");
+  const chk = plotChecks(S0, P, S.seconds);
+  $("sStatus").textContent = out ? "Outside area" : chk.label || "Ready";
+  $("sStatus").dataset.tip = out ? "Part of the drawing is outside the plotting area: export blocked" : chk.tip || "Inside the plotting area";
+  $("sStatus").className = "status " + (out ? "bad" : chk.label ? "warn" : "ok");
   window.__exportBlocked = out;
   exportUI();
 }
+
+// ---------- practical limits: ink and time ----------
+// Coverage 1.0 = one solid layer (hatch at density 1.0); outlines over a fill add ~0.2–0.45 in 3 mm cells.
+// Fine pens: crosshatch at 1.0 (reads ~2.4) held up on the Dec 6 fill test, so they warn above 2.6 (3-pass crosshatch reads ~3.4).
+// Markers (0.6 mm and wider) bleed and soak sooner: a plain hatch at 1.0 (~1.45) passes, denser or crossed fills warn above 1.6.
+// Time warns from 3 h; over 8 h is called out.
+const LIMITS = { coverFine: 2.6, coverMarker: 1.6, markerW: 0.6, longH: 3, veryLongH: 8 };
+const fmtDur = sec => { const m = Math.round(sec / 60); return m < 120 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+function plotChecks(strokes, P, seconds) {
+  const lim = P.penW >= LIMITS.markerW ? LIMITS.coverMarker : LIMITS.coverFine;
+  const cov = Fill.coverage(strokes, P.penW, 3), hot = cov.max > lim ? cov.cellsOver(lim) : [];
+  const long = seconds > LIMITS.longH * 3600, veryLong = seconds > LIMITS.veryLongH * 3600;
+  const tips = [];
+  if (hot.length) tips.push(`Heavy ink: up to ${cov.max.toFixed(1)} layers in one spot (limit ${lim} for a ${P.penW} mm pen), marked on the preview. It can soak through or tear the paper: lower the fill density or passes, or scale a pattern up.`);
+  if (long) tips.push(`${veryLong ? "Very long" : "Long"} plot: about ${fmtDur(seconds)}. Pens dry out and paper shifts on long runs: make it smaller, lighter or split it.`);
+  plotChecks.last = { hot, cell: cov.cell, warn: tips.length > 0, text: tips.join(" ") };
+  return { label: hot.length && long ? "Heavy ink · long" : hot.length ? "Heavy ink" : veryLong ? "Very long plot" : long ? "Long plot" : "", tip: tips.join(" ") };
+}
+plotChecks.last = { hot: [], warn: false, text: "" };
 
 // ---------- preview ----------
 // theme colours for the canvas, read from the page's CSS variables
@@ -579,6 +599,20 @@ function draw(M) {
     g.save(); g.setLineDash([4, 3]); g.globalAlpha = 0.7;
     for (const gh of result.ghosts) strokePath(g, T, gh.edge, shownColour(itemColour(gh.it)), 1);
     g.restore();
+  }
+  if (plotChecks.last.hot.length && !simOn && !drag) {   // heavy-ink areas: light amber tint with a solid outline around each area
+    const c = plotChecks.last.cell, H = plotChecks.last.hot, key = (x, y) => Math.round(x / c) + "," + Math.round(y / c), on = new Set(H.map(h => key(h.x, h.y)));
+    g.save(); g.fillStyle = C.accent2; g.globalAlpha = 0.22;
+    for (const h of H) g.fillRect(...rect(h.x, h.y, h.x + c, h.y + c));
+    g.globalAlpha = 0.95; g.strokeStyle = C.accent2; g.lineWidth = 1.5; g.beginPath();
+    const seg = (ax, ay, bx, by) => { g.moveTo(...T({ x: ax, y: ay })); g.lineTo(...T({ x: bx, y: by })); };
+    for (const h of H) {
+      if (!on.has(key(h.x - c, h.y))) seg(h.x, h.y, h.x, h.y + c);
+      if (!on.has(key(h.x + c, h.y))) seg(h.x + c, h.y, h.x + c, h.y + c);
+      if (!on.has(key(h.x, h.y - c))) seg(h.x, h.y, h.x + c, h.y);
+      if (!on.has(key(h.x, h.y + c))) seg(h.x, h.y + c, h.x + c, h.y + c);
+    }
+    g.stroke(); g.restore();
   }
   if (offArea && !simOn) {    // the ink that can't be plotted, in the warning colour
     const big = 1e5, [ax, ay, aw, ah] = rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1);
@@ -1014,8 +1048,8 @@ function renderGenParams(it) {
   const T = Gen.TYPES[it.set.gType], box = $("genParams"); box.innerHTML = "";
   const rb = document.createElement("button"); rb.type = "button"; rb.className = "randBtn";
   rb.innerHTML = '<svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="13" height="13" rx="3"/><g fill="currentColor" stroke="none"><circle cx="6" cy="6" r="1.2"/><circle cx="12" cy="6" r="1.2"/><circle cx="9" cy="9" r="1.2"/><circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/></g></svg>Randomize';
-  rb.dataset.tip = "Roll new settings for this pattern (size stays). Undo goes back.";
-  rb.onclick = () => { it.set.gp = Gen.randomize(it.set.gType, it.set.gp); renderGenParams(it); update(true); };
+  rb.dataset.tip = "Roll new settings (size stays). Rolls stay under 30 min and one layer of ink with the current pen.";
+  rb.onclick = () => { const P = pen(); it.set.gp = Gen.randomize(it.set.gType, it.set.gp, Math.random, { penW: P.penW, speed: P.speed, perLift: 2 * (P.zUp - P.zDraw) / P.lift + P.dwell + 0.3, scale: Math.sqrt(Math.abs(it.view.sx * it.view.sy)) || 1 }); renderGenParams(it); update(true); };
   box.appendChild(rb);
   let row = null;
   T.params.forEach((p, i) => {
@@ -1316,10 +1350,14 @@ function exportOptions() {
 // short-lived note under the top bar; editing clears it too
 let noteT = null;
 function flashNote(msg, ms = 5000) { $("expNote").textContent = msg; clearTimeout(noteT); noteT = setTimeout(() => { $("expNote").textContent = ""; }, ms); }
+let exportAck = 0;
 $("exportBtn").onclick = async () => {
   clearTimeout(pending); compute();
   if (!result.strokes.length) return;
   if (window.__exportBlocked) { flashNote("Part of the drawing is outside the plotting area (shown in red). Move or shrink it to export."); return; }
+  // over a practical limit: the first click explains, a second click within 20 s exports anyway
+  if (plotChecks.last.warn && !(exportAck && Date.now() - exportAck < 20000)) { exportAck = Date.now(); flashNote(plotChecks.last.text + " Press Export again to export anyway.", 20000); return; }
+  exportAck = 0;
   const btn = $("exportBtn"); btn.disabled = true; $("exportLab").textContent = "Building…";
   $("expWarn").textContent = "";
   try {

@@ -219,17 +219,45 @@ const Gen = (() => {
       return { fn, dirs, lines: dirs === "xy" ? I(18, 45) : I(25, 70), amp: I(amp[0], amp[1]), freq: fq[0] + U() * (fq[1] - fq[0]), yaw: I(-75, 75), pitch: I(35, 70), persp: I(0, 40), seed: I(1, 9999) };
     },
   };
-  // line length per mm² of the pattern's box: above ~1.9 the ink piles up and plots run long, so roll again (up to 8 tries, else the lightest)
-  const MAX_DENSITY = 1.9;
-  function density(type, gp) {
-    const L = make(type, gp); let len = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const l of L) for (let k = 0; k < l.length; k++) { const p = l[k]; x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); if (k) len += Math.hypot(p.x - l[k - 1].x, p.y - l[k - 1].y); }
-    return L.length ? len / Math.max(25, (x1 - x0) * (y1 - y0)) : Infinity;
+  // Practical limits for a roll, judged with the current pen at the item's current size:
+  // plot time, and ink. Coverage 1.0 = one solid layer of ink (hatch at density 1.0).
+  const LIMITS = { minutes: 30, maxCover: 1.2, meanCover: 0.45 };
+  function judge(type, gp, ctx) {
+    const k = ctx.scale || 1, L = make(type, gp).map(l => l.map(p => ({ x: p.x * k, y: p.y * k })));
+    if (!L.length) return { ok: false, score: Infinity };
+    let len = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const l of L) for (let i = 0; i < l.length; i++) { const p = l[i]; x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); if (i) len += Math.hypot(p.x - l[i - 1].x, p.y - l[i - 1].y); }
+    const minutes = (len / ctx.speed + L.length * ctx.perLift) / 60;
+    const cov = Fill.coverage(L, ctx.penW, 3), mean = len * ctx.penW / Math.max(25, (x1 - x0) * (y1 - y0));
+    const score = Math.max(minutes / LIMITS.minutes, cov.max / LIMITS.maxCover, mean / LIMITS.meanCover);
+    return { ok: score <= 1, score, minutes, max: cov.max, mean };
   }
-  function randomize(type, g = {}, rnd = Math.random) {
-    let best = null, bd = Infinity;
-    for (let t = 0; t < 8; t++) { const gp = roll(type, g, rnd), d = density(type, gp); if (d <= MAX_DENSITY) return gp; if (d < bd) { bd = d; best = gp; } }
-    return best || { ...g };
+  // one step lighter for a roll that is over a limit: fewer lines, wider spacing, fewer loops
+  const THIN = {
+    spiro: g => { if (g.copies > 1) return { ...g, copies: g.copies - (g.copies > 6 ? 2 : 1) };
+      const n0 = g.r / gcd(g.R, g.r); for (let r = 3; r < g.R; r++) { const n = r / gcd(g.R, r); if (n >= 2 && n <= n0 * 0.75 && Math.abs(r - g.r) < g.R / 2) return { ...g, r }; } return { ...g, d: Math.max(20, g.d * 0.8) }; },
+    lissa: g => g.loops > 1 ? { ...g, loops: Math.max(1, Math.round(g.loops * 0.75)) } : { ...g, a: Math.max(1, g.a - 1) },
+    spiral: g => ({ ...g, turns: Math.max(1, Math.round(g.turns * 0.8)) }),
+    flow: g => ({ ...g, gap: g.gap * 1.25 }),
+    truchet: g => { const c = g.cell * 1.2, W = g.cols * g.cell, H = g.rows * g.cell; return { ...g, cell: c, cols: Math.max(1, Math.round(W / c)), rows: Math.max(1, Math.round(H / c)) }; },
+    surf: g => ({ ...g, lines: Math.max(4, Math.round(g.lines * 0.8)) }),
+  };
+  function snap(type, gp) {
+    const out = { ...gp };
+    for (const p of TYPES[type].params) if (!p.opts && out[p.k] !== undefined) out[p.k] = +Math.min(p.max, Math.max(p.min, Math.round(out[p.k] / p.step) * p.step)).toFixed(4);
+    return out;
+  }
+  // ctx: { penW, speed (mm/s), perLift (s per pen lift), scale (item scale) }. Up to 12 rolls; if none fits,
+  // the lightest one is thinned step by step until it does (up to 10 steps).
+  function randomize(type, g = {}, rnd = Math.random, ctx = { penW: 0.3, speed: 15, perLift: 0.6, scale: 1 }) {
+    let best = null, bs = Infinity;
+    for (let t = 0; t < 12; t++) { const gp = roll(type, g, rnd), j = judge(type, gp, ctx); if (j.ok) return gp; if (j.score < bs) { bs = j.score; best = gp; } }
+    if (!best) return { ...g };
+    for (let t = 0; t < 10 && THIN[type]; t++) {
+      const gp = snap(type, THIN[type](best)), j = judge(type, gp, ctx);
+      best = gp; if (j.ok) break;
+    }
+    return best;
   }
   function roll(type, g, rnd) {
     const T = TYPES[type], f = RAND[type]; if (!T || !f) return { ...g };
@@ -244,7 +272,7 @@ const Gen = (() => {
     }
     return out;
   }
-  return { TYPES, make, chain, fitTo, randomize };
+  return { TYPES, make, chain, fitTo, randomize, judge, LIMITS };
 })();
 
 // ---------- STL -> line drawing (Edges: outline + sharp creases; Contours: slices) ----------

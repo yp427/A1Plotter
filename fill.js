@@ -332,5 +332,29 @@ const Fill = (() => {
     return { draw, travel, lifts, seconds: t };
   }
 
-  return { build, stats, hatchRegion, Region, orderStrokes, inRing };
+  // ink coverage on a grid of cell × cell mm: ink area laid down (line length × pen width, taps as dots) / cell area.
+  // 1.0 ≈ one solid layer (hatch at density 1.0); crosshatch at 1.0 ≈ 2. Accepts strokes ({pts}) or bare point arrays.
+  function coverage(strokes, penW, cell = 3) {
+    const grid = new Map(), add = (x, y, a) => { const k = (Math.floor(x / cell) + 32768) * 65536 + Math.floor(y / cell) + 32768; grid.set(k, (grid.get(k) || 0) + a); };
+    const step = cell / 2, dot = Math.PI * penW * penW / 4;
+    let ink = 0;
+    for (const s of strokes) {
+      const P = s.pts || s; if (!P.length) continue;
+      let L = 0;
+      for (let i = 1; i < P.length; i++) {
+        const a = P[i - 1], b = P[i], d = Math.hypot(b.x - a.x, b.y - a.y); if (!d) continue;
+        const n = Math.max(1, Math.ceil(d / step));
+        for (let m = 0; m < n; m++) { const t = (m + 0.5) / n; add(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, d / n * penW); }
+        L += d;
+      }
+      if (L < penW) { add(P[0].x, P[0].y, dot); ink += dot; } else ink += L * penW;
+    }
+    let max = 0;
+    for (const v of grid.values()) max = Math.max(max, v / (cell * cell));
+    // cells above a level, as {x, y} of their lower-left corner
+    const cellsOver = lim => { const out = []; for (const [k, v] of grid) if (v / (cell * cell) > lim) out.push({ x: (Math.floor(k / 65536) - 32768) * cell, y: (k % 65536 - 32768) * cell, c: v / (cell * cell) }); return out; };
+    return { max, ink, cells: grid.size, cell, cellsOver };
+  }
+
+  return { build, stats, coverage, hatchRegion, Region, orderStrokes, inRing };
 })();

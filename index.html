@@ -46,6 +46,7 @@
   .status { display:flex; align-items:center; gap:7px; font: 11px "JetBrains Mono", monospace; letter-spacing:.08em; text-transform:uppercase; white-space:nowrap; color:var(--mute); }
   .status::before { content:""; width:7px; height:7px; background:currentColor; }
   .status.ok { color:var(--accent); } .status.ok::before { box-shadow:0 0 8px var(--accent); }
+  .status.warn { color:var(--accent2); } .status.warn::before { box-shadow:0 0 8px var(--accent2); }
   .status.bad { color:var(--warn); } .status.bad::before { box-shadow:0 0 8px var(--warn); }
   .status:empty { display:none; }
   .ibtn { width:36px; height:36px; flex-shrink:0; border:1px solid var(--line); background:var(--panel2); border-radius:10px; display:inline-flex; align-items:center; justify-content:center; color:var(--text); padding:0; }
@@ -114,6 +115,7 @@
     background:var(--text); color:var(--bg); font:700 12px/1.2 "Nunito", sans-serif; padding:6px 9px; border-radius:7px; box-shadow:var(--shadow);
   }
   .open[data-tip]::after { display:none !important; }
+  #sStatus[data-tip]:hover::after { white-space:normal; width:340px; left:auto; right:0; transform:none; font-weight:600; line-height:1.35; }
   [data-tip-pos=below]:hover::after, [data-tip-pos=below]:focus-visible::after { left:50%; top:calc(100% + 8px); transform:translateX(-50%); }
   [data-tip-pos=above]:hover::after, [data-tip-pos=above]:focus-visible::after { left:50%; top:auto; bottom:calc(100% + 8px); transform:translateX(-50%); }
   [data-tip-pos=left]:hover::after, [data-tip-pos=left]:focus-visible::after { left:auto; right:calc(100% + 10px); }
@@ -1243,7 +1245,31 @@ const Fill = (() => {
     return { draw, travel, lifts, seconds: t };
   }
 
-  return { build, stats, hatchRegion, Region, orderStrokes, inRing };
+  // ink coverage on a grid of cell × cell mm: ink area laid down (line length × pen width, taps as dots) / cell area.
+  // 1.0 ≈ one solid layer (hatch at density 1.0); crosshatch at 1.0 ≈ 2. Accepts strokes ({pts}) or bare point arrays.
+  function coverage(strokes, penW, cell = 3) {
+    const grid = new Map(), add = (x, y, a) => { const k = (Math.floor(x / cell) + 32768) * 65536 + Math.floor(y / cell) + 32768; grid.set(k, (grid.get(k) || 0) + a); };
+    const step = cell / 2, dot = Math.PI * penW * penW / 4;
+    let ink = 0;
+    for (const s of strokes) {
+      const P = s.pts || s; if (!P.length) continue;
+      let L = 0;
+      for (let i = 1; i < P.length; i++) {
+        const a = P[i - 1], b = P[i], d = Math.hypot(b.x - a.x, b.y - a.y); if (!d) continue;
+        const n = Math.max(1, Math.ceil(d / step));
+        for (let m = 0; m < n; m++) { const t = (m + 0.5) / n; add(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, d / n * penW); }
+        L += d;
+      }
+      if (L < penW) { add(P[0].x, P[0].y, dot); ink += dot; } else ink += L * penW;
+    }
+    let max = 0;
+    for (const v of grid.values()) max = Math.max(max, v / (cell * cell));
+    // cells above a level, as {x, y} of their lower-left corner
+    const cellsOver = lim => { const out = []; for (const [k, v] of grid) if (v / (cell * cell) > lim) out.push({ x: (Math.floor(k / 65536) - 32768) * cell, y: (k % 65536 - 32768) * cell, c: v / (cell * cell) }); return out; };
+    return { max, ink, cells: grid.size, cell, cellsOver };
+  }
+
+  return { build, stats, coverage, hatchRegion, Region, orderStrokes, inRing };
 })();
 
 </script>
@@ -3071,17 +3097,45 @@ const Gen = (() => {
       return { fn, dirs, lines: dirs === "xy" ? I(18, 45) : I(25, 70), amp: I(amp[0], amp[1]), freq: fq[0] + U() * (fq[1] - fq[0]), yaw: I(-75, 75), pitch: I(35, 70), persp: I(0, 40), seed: I(1, 9999) };
     },
   };
-  // line length per mm² of the pattern's box: above ~1.9 the ink piles up and plots run long, so roll again (up to 8 tries, else the lightest)
-  const MAX_DENSITY = 1.9;
-  function density(type, gp) {
-    const L = make(type, gp); let len = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const l of L) for (let k = 0; k < l.length; k++) { const p = l[k]; x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); if (k) len += Math.hypot(p.x - l[k - 1].x, p.y - l[k - 1].y); }
-    return L.length ? len / Math.max(25, (x1 - x0) * (y1 - y0)) : Infinity;
+  // Practical limits for a roll, judged with the current pen at the item's current size:
+  // plot time, and ink. Coverage 1.0 = one solid layer of ink (hatch at density 1.0).
+  const LIMITS = { minutes: 30, maxCover: 1.2, meanCover: 0.45 };
+  function judge(type, gp, ctx) {
+    const k = ctx.scale || 1, L = make(type, gp).map(l => l.map(p => ({ x: p.x * k, y: p.y * k })));
+    if (!L.length) return { ok: false, score: Infinity };
+    let len = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const l of L) for (let i = 0; i < l.length; i++) { const p = l[i]; x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); if (i) len += Math.hypot(p.x - l[i - 1].x, p.y - l[i - 1].y); }
+    const minutes = (len / ctx.speed + L.length * ctx.perLift) / 60;
+    const cov = Fill.coverage(L, ctx.penW, 3), mean = len * ctx.penW / Math.max(25, (x1 - x0) * (y1 - y0));
+    const score = Math.max(minutes / LIMITS.minutes, cov.max / LIMITS.maxCover, mean / LIMITS.meanCover);
+    return { ok: score <= 1, score, minutes, max: cov.max, mean };
   }
-  function randomize(type, g = {}, rnd = Math.random) {
-    let best = null, bd = Infinity;
-    for (let t = 0; t < 8; t++) { const gp = roll(type, g, rnd), d = density(type, gp); if (d <= MAX_DENSITY) return gp; if (d < bd) { bd = d; best = gp; } }
-    return best || { ...g };
+  // one step lighter for a roll that is over a limit: fewer lines, wider spacing, fewer loops
+  const THIN = {
+    spiro: g => { if (g.copies > 1) return { ...g, copies: g.copies - (g.copies > 6 ? 2 : 1) };
+      const n0 = g.r / gcd(g.R, g.r); for (let r = 3; r < g.R; r++) { const n = r / gcd(g.R, r); if (n >= 2 && n <= n0 * 0.75 && Math.abs(r - g.r) < g.R / 2) return { ...g, r }; } return { ...g, d: Math.max(20, g.d * 0.8) }; },
+    lissa: g => g.loops > 1 ? { ...g, loops: Math.max(1, Math.round(g.loops * 0.75)) } : { ...g, a: Math.max(1, g.a - 1) },
+    spiral: g => ({ ...g, turns: Math.max(1, Math.round(g.turns * 0.8)) }),
+    flow: g => ({ ...g, gap: g.gap * 1.25 }),
+    truchet: g => { const c = g.cell * 1.2, W = g.cols * g.cell, H = g.rows * g.cell; return { ...g, cell: c, cols: Math.max(1, Math.round(W / c)), rows: Math.max(1, Math.round(H / c)) }; },
+    surf: g => ({ ...g, lines: Math.max(4, Math.round(g.lines * 0.8)) }),
+  };
+  function snap(type, gp) {
+    const out = { ...gp };
+    for (const p of TYPES[type].params) if (!p.opts && out[p.k] !== undefined) out[p.k] = +Math.min(p.max, Math.max(p.min, Math.round(out[p.k] / p.step) * p.step)).toFixed(4);
+    return out;
+  }
+  // ctx: { penW, speed (mm/s), perLift (s per pen lift), scale (item scale) }. Up to 12 rolls; if none fits,
+  // the lightest one is thinned step by step until it does (up to 10 steps).
+  function randomize(type, g = {}, rnd = Math.random, ctx = { penW: 0.3, speed: 15, perLift: 0.6, scale: 1 }) {
+    let best = null, bs = Infinity;
+    for (let t = 0; t < 12; t++) { const gp = roll(type, g, rnd), j = judge(type, gp, ctx); if (j.ok) return gp; if (j.score < bs) { bs = j.score; best = gp; } }
+    if (!best) return { ...g };
+    for (let t = 0; t < 10 && THIN[type]; t++) {
+      const gp = snap(type, THIN[type](best)), j = judge(type, gp, ctx);
+      best = gp; if (j.ok) break;
+    }
+    return best;
   }
   function roll(type, g, rnd) {
     const T = TYPES[type], f = RAND[type]; if (!T || !f) return { ...g };
@@ -3096,7 +3150,7 @@ const Gen = (() => {
     }
     return out;
   }
-  return { TYPES, make, chain, fitTo, randomize };
+  return { TYPES, make, chain, fitTo, randomize, judge, LIMITS };
 })();
 
 // ---------- STL -> line drawing (Edges: outline + sharp creases; Contours: slices) ----------
@@ -3689,12 +3743,32 @@ function stats(M) {
   const m = Math.round(S.seconds / 60);
   $("sTime").textContent = S.seconds < 90 ? `${Math.round(S.seconds)} s` : m < 120 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
   const a = M.area, out = x0 < a.x0 - 1e-6 || y0 < a.y0 - 1e-6 || x1 > a.x1 + 1e-6 || y1 > a.y1 + 1e-6;
-  $("sStatus").textContent = out ? "Outside area" : "Ready";
-  $("sStatus").dataset.tip = out ? "Part of the drawing is outside the plotting area: export blocked" : "Inside the plotting area";
-  $("sStatus").className = "status " + (out ? "bad" : "ok");
+  const chk = plotChecks(S0, P, S.seconds);
+  $("sStatus").textContent = out ? "Outside area" : chk.label || "Ready";
+  $("sStatus").dataset.tip = out ? "Part of the drawing is outside the plotting area: export blocked" : chk.tip || "Inside the plotting area";
+  $("sStatus").className = "status " + (out ? "bad" : chk.label ? "warn" : "ok");
   window.__exportBlocked = out;
   exportUI();
 }
+
+// ---------- practical limits: ink and time ----------
+// Coverage 1.0 = one solid layer (hatch at density 1.0); outlines over a fill add ~0.2–0.45 in 3 mm cells.
+// Fine pens: crosshatch at 1.0 (reads ~2.4) held up on the Dec 6 fill test, so they warn above 2.6 (3-pass crosshatch reads ~3.4).
+// Markers (0.6 mm and wider) bleed and soak sooner: a plain hatch at 1.0 (~1.45) passes, denser or crossed fills warn above 1.6.
+// Time warns from 3 h; over 8 h is called out.
+const LIMITS = { coverFine: 2.6, coverMarker: 1.6, markerW: 0.6, longH: 3, veryLongH: 8 };
+const fmtDur = sec => { const m = Math.round(sec / 60); return m < 120 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+function plotChecks(strokes, P, seconds) {
+  const lim = P.penW >= LIMITS.markerW ? LIMITS.coverMarker : LIMITS.coverFine;
+  const cov = Fill.coverage(strokes, P.penW, 3), hot = cov.max > lim ? cov.cellsOver(lim) : [];
+  const long = seconds > LIMITS.longH * 3600, veryLong = seconds > LIMITS.veryLongH * 3600;
+  const tips = [];
+  if (hot.length) tips.push(`Heavy ink: up to ${cov.max.toFixed(1)} layers in one spot (limit ${lim} for a ${P.penW} mm pen), marked on the preview. It can soak through or tear the paper: lower the fill density or passes, or scale a pattern up.`);
+  if (long) tips.push(`${veryLong ? "Very long" : "Long"} plot: about ${fmtDur(seconds)}. Pens dry out and paper shifts on long runs: make it smaller, lighter or split it.`);
+  plotChecks.last = { hot, cell: cov.cell, warn: tips.length > 0, text: tips.join(" ") };
+  return { label: hot.length && long ? "Heavy ink · long" : hot.length ? "Heavy ink" : veryLong ? "Very long plot" : long ? "Long plot" : "", tip: tips.join(" ") };
+}
+plotChecks.last = { hot: [], warn: false, text: "" };
 
 // ---------- preview ----------
 // theme colours for the canvas, read from the page's CSS variables
@@ -3790,6 +3864,20 @@ function draw(M) {
     g.save(); g.setLineDash([4, 3]); g.globalAlpha = 0.7;
     for (const gh of result.ghosts) strokePath(g, T, gh.edge, shownColour(itemColour(gh.it)), 1);
     g.restore();
+  }
+  if (plotChecks.last.hot.length && !simOn && !drag) {   // heavy-ink areas: light amber tint with a solid outline around each area
+    const c = plotChecks.last.cell, H = plotChecks.last.hot, key = (x, y) => Math.round(x / c) + "," + Math.round(y / c), on = new Set(H.map(h => key(h.x, h.y)));
+    g.save(); g.fillStyle = C.accent2; g.globalAlpha = 0.22;
+    for (const h of H) g.fillRect(...rect(h.x, h.y, h.x + c, h.y + c));
+    g.globalAlpha = 0.95; g.strokeStyle = C.accent2; g.lineWidth = 1.5; g.beginPath();
+    const seg = (ax, ay, bx, by) => { g.moveTo(...T({ x: ax, y: ay })); g.lineTo(...T({ x: bx, y: by })); };
+    for (const h of H) {
+      if (!on.has(key(h.x - c, h.y))) seg(h.x, h.y, h.x, h.y + c);
+      if (!on.has(key(h.x + c, h.y))) seg(h.x + c, h.y, h.x + c, h.y + c);
+      if (!on.has(key(h.x, h.y - c))) seg(h.x, h.y, h.x + c, h.y);
+      if (!on.has(key(h.x, h.y + c))) seg(h.x, h.y + c, h.x + c, h.y + c);
+    }
+    g.stroke(); g.restore();
   }
   if (offArea && !simOn) {    // the ink that can't be plotted, in the warning colour
     const big = 1e5, [ax, ay, aw, ah] = rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1);
@@ -4225,8 +4313,8 @@ function renderGenParams(it) {
   const T = Gen.TYPES[it.set.gType], box = $("genParams"); box.innerHTML = "";
   const rb = document.createElement("button"); rb.type = "button"; rb.className = "randBtn";
   rb.innerHTML = '<svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="13" height="13" rx="3"/><g fill="currentColor" stroke="none"><circle cx="6" cy="6" r="1.2"/><circle cx="12" cy="6" r="1.2"/><circle cx="9" cy="9" r="1.2"/><circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/></g></svg>Randomize';
-  rb.dataset.tip = "Roll new settings for this pattern (size stays). Undo goes back.";
-  rb.onclick = () => { it.set.gp = Gen.randomize(it.set.gType, it.set.gp); renderGenParams(it); update(true); };
+  rb.dataset.tip = "Roll new settings (size stays). Rolls stay under 30 min and one layer of ink with the current pen.";
+  rb.onclick = () => { const P = pen(); it.set.gp = Gen.randomize(it.set.gType, it.set.gp, Math.random, { penW: P.penW, speed: P.speed, perLift: 2 * (P.zUp - P.zDraw) / P.lift + P.dwell + 0.3, scale: Math.sqrt(Math.abs(it.view.sx * it.view.sy)) || 1 }); renderGenParams(it); update(true); };
   box.appendChild(rb);
   let row = null;
   T.params.forEach((p, i) => {
@@ -4527,10 +4615,14 @@ function exportOptions() {
 // short-lived note under the top bar; editing clears it too
 let noteT = null;
 function flashNote(msg, ms = 5000) { $("expNote").textContent = msg; clearTimeout(noteT); noteT = setTimeout(() => { $("expNote").textContent = ""; }, ms); }
+let exportAck = 0;
 $("exportBtn").onclick = async () => {
   clearTimeout(pending); compute();
   if (!result.strokes.length) return;
   if (window.__exportBlocked) { flashNote("Part of the drawing is outside the plotting area (shown in red). Move or shrink it to export."); return; }
+  // over a practical limit: the first click explains, a second click within 20 s exports anyway
+  if (plotChecks.last.warn && !(exportAck && Date.now() - exportAck < 20000)) { exportAck = Date.now(); flashNote(plotChecks.last.text + " Press Export again to export anyway.", 20000); return; }
+  exportAck = 0;
   const btn = $("exportBtn"); btn.disabled = true; $("exportLab").textContent = "Building…";
   $("expWarn").textContent = "";
   try {
