@@ -103,8 +103,9 @@
 
   /* ---------- tooltips ---------- */
   [data-tip] { position:relative; }
+  @keyframes tipIn { from { opacity:0; } to { opacity:1; } }
   [data-tip]:hover::after, [data-tip]:focus-visible::after {
-    content: attr(data-tip); position:absolute; z-index:60; pointer-events:none; white-space:nowrap;
+    content: attr(data-tip); animation: tipIn .12s ease-out 1s both; position:absolute; z-index:60; pointer-events:none; white-space:nowrap;
     left:calc(100% + 10px); top:50%; transform:translateY(-50%);
     background:var(--text); color:var(--bg); font:700 12px/1.2 "Nunito", sans-serif; padding:6px 9px; border-radius:7px; box-shadow:var(--shadow);
   }
@@ -300,7 +301,7 @@
   <div class="hovertip" id="reachTip" hidden></div>
   <div class="bottombar">
     <span class="pill" id="zoomLab">100%</span>
-    <span class="leg"><i></i>PLOTTING AREA</span>
+    <span class="leg"><i></i><span id="areaLab">PLOTTING AREA</span></span>
     <span class="spacer"></span>
     <span id="cursorXY"></span>
   </div>

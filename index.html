@@ -103,8 +103,9 @@
 
   /* ---------- tooltips ---------- */
   [data-tip] { position:relative; }
+  @keyframes tipIn { from { opacity:0; } to { opacity:1; } }
   [data-tip]:hover::after, [data-tip]:focus-visible::after {
-    content: attr(data-tip); position:absolute; z-index:60; pointer-events:none; white-space:nowrap;
+    content: attr(data-tip); animation: tipIn .12s ease-out 1s both; position:absolute; z-index:60; pointer-events:none; white-space:nowrap;
     left:calc(100% + 10px); top:50%; transform:translateY(-50%);
     background:var(--text); color:var(--bg); font:700 12px/1.2 "Nunito", sans-serif; padding:6px 9px; border-radius:7px; box-shadow:var(--shadow);
   }
@@ -300,7 +301,7 @@
   <div class="hovertip" id="reachTip" hidden></div>
   <div class="bottombar">
     <span class="pill" id="zoomLab">100%</span>
-    <span class="leg"><i></i>PLOTTING AREA</span>
+    <span class="leg"><i></i><span id="areaLab">PLOTTING AREA</span></span>
     <span class="spacer"></span>
     <span id="cursorXY"></span>
   </div>
@@ -3350,6 +3351,7 @@ function draw(M) {
   const [cx, cy] = T(M.centre); g.strokeStyle = C.accent2; g.globalAlpha = 0.7; g.beginPath(); g.moveTo(cx - 6, cy); g.lineTo(cx + 6, cy); g.moveTo(cx, cy - 6); g.lineTo(cx, cy + 6); g.stroke(); g.globalAlpha = 1;
   g.fillStyle = C.mute; g.globalAlpha = 0.7; g.font = "10px 'JetBrains Mono', monospace"; g.fillText("FRONT OF PRINTER", ox + 6, oy - 6); g.globalAlpha = 1;
   drawRulers(g, M, W, H, ox, oy, k, C);
+  $("areaLab").textContent = `PLOTTING AREA ${+(M.area.x1 - M.area.x0).toFixed(1)} × ${+(M.area.y1 - M.area.y0).toFixed(1)} MM`;
   const P = pen(), lw = $("trueW").checked ? Math.max(0.6, P.penW * k) : 1;
   if (drag && drag.h) {        // live drag: outlines of the moving items only; everything recomputes on release
     for (const part of result.parts) if (!sel.has(part.it.id)) strokePath(g, T, part.strokes, shownColour(itemColour(part.it)), lw);
@@ -4122,7 +4124,7 @@ const endDrag = e => {
   if (!drag) return; const moved = drag.moved; drag = null; if (moved) update(true); else draw(machine()); };
 cv.addEventListener("pointerup", endDrag);
 cv.addEventListener("pointercancel", endDrag);
-cv.addEventListener("pointerleave", () => { $("cursorXY").textContent = ""; $("reachTip").hidden = true; });
+cv.addEventListener("pointerleave", () => { $("cursorXY").textContent = ""; clearTimeout(reachT); reachT = null; $("reachTip").hidden = true; });
 
 // ---------- global settings ----------
 $("preset").onchange = () => { applyPreset(); update(false); };
@@ -4242,15 +4244,18 @@ function movePinch() {
   view.px += s.x - pinch.x; view.py += s.y - pinch.y; pinch.x = s.x; pinch.y = s.y;
   draw(machine());
 }
-// "can't reach" note, shown only while the pointer is over the hatched area
+// "can't reach" note, shown after the pointer rests 1 s over the hatched area
+let reachT = null, reachAt = null;
 function reachTip(e, p, M) {
   const t = $("reachTip"), r = M.reach, onBed = p.x >= 0 && p.y >= 0 && p.x <= M.bedW && p.y <= M.bedH;
-  const side = !onBed || drag || panDrag ? null : p.y > r.y1 ? ["back", M.bedH - r.y1] : p.y < r.y0 ? ["front", r.y0] : p.x > r.x1 ? ["right", M.bedW - r.x1] : p.x < r.x0 ? ["left", r.x0] : null;
-  if (!side) { t.hidden = true; return; }
-  t.textContent = `Pen can't reach here: the ${side[0]} ${+side[1].toFixed(1)} mm of the bed`;
-  t.hidden = false;
-  const rc = cv.getBoundingClientRect(), x = e.clientX - rc.left + 14, y = e.clientY - rc.top + 16;
-  t.style.left = Math.min(x, rc.width - t.offsetWidth - 8) + "px"; t.style.top = Math.min(y, rc.height - t.offsetHeight - 8) + "px";
+  const inside = onBed && !drag && !panDrag && (p.y > r.y1 || p.y < r.y0 || p.x > r.x1 || p.x < r.x0);
+  if (!inside) { clearTimeout(reachT); reachT = null; t.hidden = true; return; }
+  const rc = cv.getBoundingClientRect();
+  reachAt = { x: e.clientX - rc.left + 14, y: e.clientY - rc.top + 16, w: rc.width, h: rc.height };
+  const place = () => { t.style.left = Math.min(reachAt.x, reachAt.w - t.offsetWidth - 8) + "px"; t.style.top = Math.min(reachAt.y, reachAt.h - t.offsetHeight - 8) + "px"; };
+  if (!t.hidden) { place(); return; }
+  clearTimeout(reachT);
+  reachT = setTimeout(() => { reachT = null; t.textContent = "The pen can't reach here."; t.hidden = false; place(); }, 1000);
 }
 function cursorUI(e) {
   if (!vp) return;
