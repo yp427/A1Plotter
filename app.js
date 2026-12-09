@@ -42,7 +42,7 @@ let items = [], sel = new Set(), nextId = 1, nextGroup = 1, drag = null, vp = nu
 let result = { strokes: [], parts: [] };
 const readEl = e => e.type === "checkbox" ? e.checked : (e.type === "number" || e.type === "range") ? parseFloat(e.value) : e.value;
 const writeEl = (e, v) => { if (v === undefined) return; if (e.type === "checkbox") e.checked = !!v; else e.value = v; };
-const KEYED = [...document.querySelectorAll("aside [data-k]")];
+const KEYED = [...document.querySelectorAll("aside [data-k], #maskPop [data-k]")];
 const FORM_DEF = {};
 for (const e of KEYED) FORM_DEF[e.dataset.k] = readEl(e);
 Object.assign(FORM_DEF, { lineMode: "centre", imgMode: "trace", m3style: "edges", gType: "spiro", font: "h:futural", txt: "Hello" });
@@ -727,6 +727,7 @@ function floatUI(T) {
 
 // ---------- item list ----------
 const ICON = { svg: "◇", image: "▦", text: "T", gen: "✺", stl: "⬡" };
+const MASK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.3" fill="none"/><circle cx="8" cy="8" r="3.2" fill="currentColor"/></svg>';
 const EYE_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" stroke="currentColor" stroke-width="1.3" fill="none"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>';
 const LOCK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="7" rx="1.5" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M5.5 7V5a2.5 2.5 0 015 0" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>';
 let dragRow = null;
@@ -770,7 +771,11 @@ function mkRow(o) {
   eye.onclick = e => { e.stopPropagation(); const L = isG ? items.filter(x => x.group === o.grp) : [it], v = !L.every(x => x.visible); for (const x of L) x.visible = v; renderList(); update(false); };
   const lk = document.createElement("button"); lk.className = "tg" + ((isG ? o.locked : it.locked) ? "" : " off"); lk.innerHTML = LOCK_SVG; lk.setAttribute("aria-label", "Lock"); lk.title = "Lock (can't be moved or picked on the preview)";
   lk.onclick = e => { e.stopPropagation(); const L = isG ? items.filter(x => x.group === o.grp) : [it], v = !L.every(x => x.locked); for (const x of L) x.locked = v; renderList(); update(false); };
-  row.append(sw, ic, nm, eye, lk);
+  const mk = document.createElement("button"); mk.className = "tg mk";
+  if (isG) mk.style.visibility = "hidden";
+  else { mk.className += it.set.maskOn ? "" : " off"; mk.innerHTML = MASK_SVG; mk.setAttribute("aria-label", "Mask settings"); mk.title = it.set.maskOn ? "Mask on: cuts the items below (click for settings)" : "Mask (click for settings)";
+    mk.onclick = e => { e.stopPropagation(); openMaskPop(it); }; }
+  row.append(sw, ic, nm, mk, eye, lk);
   row.onclick = e => {
     const ids = isG ? items.filter(x => x.group === o.grp).map(x => x.id) : [it.id];
     if (e.shiftKey || e.ctrlKey || e.metaKey) { const allIn = ids.every(id => sel.has(id)); for (const id of ids) allIn ? sel.delete(id) : sel.add(id); }
@@ -788,6 +793,15 @@ function mkRow(o) {
   };
   row.ondragend = () => { dragRow = null; };
   return row;
+}
+// mask settings popover: selects the item, then opens beside its row's mask button
+function openMaskPop(it) {
+  const open = !$("maskPop").hidden && single() === it;
+  if (open) { closeMenus(); return; }
+  if (!(sel.size === 1 && sel.has(it.id))) { sel = new Set([it.id]); selChanged(); }
+  $("maskFor").textContent = it.name;
+  const b = document.querySelector(`.irow[data-id="${it.id}"] .mk`);
+  closeMenus(); openMenu("maskPop", b, "alignRight");
 }
 function rename(nm, grp, it) {
   const inp = document.createElement("input"); inp.value = grp != null ? (groupNames.get(grp) || "") : it.name; nm.textContent = ""; nm.appendChild(inp); inp.focus(); inp.select();
@@ -944,6 +958,7 @@ for (const e of KEYED) {
     let v = readEl(e);
     if (e.type === "number" && !isFinite(v)) return;
     it.set[e.dataset.k] = v;
+    if (e.dataset.k === "maskOn") renderList();
     if (e.id === "thin") $("thinNum").value = v;
     if (e.id === "txt") it.name = textName(v), renderListSoon();
     if (e.id === "font" && v === "__add") { $("fontIn").click(); writeEl(e, it.set.font = it._prevFont || "h:futural"); return; }
@@ -1596,7 +1611,7 @@ function panelUI() {
   $("selType").textContent = it ? typeLabel(it) : groups.size === 1 && L[0].group != null ? `group of ${L.length}` : "selection";
   const show = it ? activeTab : "posSec";
   for (const b of document.querySelectorAll(".tabs button")) { b.disabled = b.dataset.pane !== "posSec" && !it; b.setAttribute("aria-selected", String(b.dataset.pane === show)); }
-  $("posPane").hidden = show !== "posSec"; $("paneDraw").hidden = show !== "paneDraw"; $("paneHalo").hidden = show !== "paneHalo"; $("paneMask").hidden = show !== "paneMask";
+  $("posPane").hidden = show !== "posSec"; $("paneDraw").hidden = show !== "paneDraw"; $("paneHalo").hidden = show !== "paneHalo";
   if (it) for (const b of document.querySelectorAll("#fillTiles button")) b.setAttribute("aria-pressed", String(b.dataset.v === it.set.pattern));
 }
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => { activeTab = b.dataset.pane; panelUI(); };
@@ -1606,7 +1621,7 @@ for (const b of document.querySelectorAll("#fillTiles button")) b.onclick = () =
 };
 
 // ---------- menus, pen popover, machine dialog, theme, side drawer ----------
-const MENUS = ["addMenu", "genMenu", "alignPop", "penPop"];
+const MENUS = ["addMenu", "genMenu", "alignPop", "penPop", "maskPop"];
 const anyMenuOpen = () => MENUS.some(id => !$(id).hidden) || !!$("pop");
 function closeMenus(keep = []) { for (const id of MENUS) if (!keep.includes(id)) $(id).hidden = true; for (const b of ["addBtn", "mGen", "penBtn", "alignToggle"]) $(b).classList.remove("open"); }
 function openMenu(id, anchor, where, keep = []) {
@@ -1624,7 +1639,7 @@ function openMenu(id, anchor, where, keep = []) {
 }
 document.addEventListener("pointerdown", e => {
   if (!MENUS.some(id => !$(id).hidden)) return;
-  if (MENUS.some(id => $(id).contains(e.target)) || ["addBtn", "railGen", "penBtn", "alignToggle", "mGen"].some(id => $(id).contains(e.target))) return;
+  if (MENUS.some(id => $(id).contains(e.target)) || ["addBtn", "railGen", "penBtn", "alignToggle", "mGen"].some(id => $(id).contains(e.target)) || (e.target.closest && e.target.closest(".irow .mk"))) return;
   closeMenus();
 }, true);
 $("addBtn").onclick = () => openMenu("addMenu", $("addBtn"), "alignRight");
