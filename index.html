@@ -164,7 +164,7 @@
       <label>Tip offset X (mm)<input type="number" id="tipX" step="0.1" value="0"></label>
       <label>Tip offset Y (mm)<input type="number" id="tipY" step="0.1" value="0"></label>
     </div>
-    <div class="tip">Tip offset: where this pen draws compared with the reference pen (BIC ballpoint = 0, 0). Milwaukee fine-tip marker: 0.5, −4.5.</div>
+    <div class="tip">Tip offset: where this pen draws compared with the reference pen (BIC ballpoint in the 9 mm holder = 0, 0). X should stay 0 in every holder; Y depends on the holder and the pen's barrel. Measure a new holder or pen with the offset test.</div>
     <div class="tip">Ballpoints: ink the ball on scrap first; 5–6 sheets underneath help them start.</div>
     <button class="revert" data-revert="penSec">Revert to defaults</button>
   </details>
@@ -175,14 +175,14 @@
       <label>Bed depth (mm)<input type="number" id="bedH" step="1" value="180"></label>
     </div>
     <div class="row">
-      <label>Pen offset left (mm)<input type="number" id="offX" step="0.5" value="19"></label>
-      <label>Pen offset front (mm)<input type="number" id="offY" step="0.5" value="21"></label>
+      <label>Pen offset left (mm)<input type="number" id="offX" step="0.5" value="0"></label>
+      <label>Pen offset front (mm)<input type="number" id="offY" step="0.5" value="27"></label>
     </div>
     <div class="row">
       <label>Safety margin (mm)<input type="number" id="margin" step="1" value="5"></label>
       <label>Pen-up clearance (mm)<input type="number" id="clear" step="0.5" value="2"></label>
     </div>
-    <div class="tip">The pen can't reach the bed's right and back edges: it sits left of and in front of the nozzle. Pen-up height is 2 mm above the paper: tape the paper flat.</div>
+    <div class="tip">Sliding holder (Dec 9): the pen sits in line with the nozzle left to right and 27 mm in front of it, so it can't reach the back 27 mm of the bed. Pen-up height is 2 mm above the paper: tape the paper flat.</div>
     <button class="revert" data-revert="machSec">Revert to defaults</button>
   </details>
 
@@ -1562,12 +1562,12 @@ const Export = (() => {
 <script>
 const $ = id => document.getElementById(id);
 const PRESETS = {
-  fine:   { name: "Fine: ballpoint, pencil, fineliner", penW: 0.30, speed: 15, accel: 1500, dwell: 0.2, lift: 30 },
+  fine:   { name: "Fine: ballpoint, pencil, fineliner (9 mm holder)", penW: 0.30, speed: 15, accel: 1500, dwell: 0.2, lift: 30, tipX: 0, tipY: 0 },
   medium: { name: "Medium: thin Sharpie, thin Crayola (untested)", penW: 0.8, speed: 20, accel: 1500, dwell: 0, lift: 30 },
   broad:  { name: "Broad: Sharpie, Crayola, highlighter (untested)", penW: 2.0, speed: 20, accel: 1500, dwell: 0, lift: 30 },
 };
 for (const [k, p] of Object.entries(PRESETS)) $("preset").add(new Option(p.name, k));
-function applyPreset() { const p = PRESETS[$("preset").value]; for (const k of ["penW", "speed", "accel", "dwell", "lift"]) $(k).value = p[k]; }
+function applyPreset() { const p = PRESETS[$("preset").value]; for (const k of ["penW", "speed", "accel", "dwell", "lift", "tipX", "tipY"]) if (k in p) $(k).value = p[k]; }
 applyPreset();
 
 const Z_DRAW = 2.1, COMPRESS = 1.0;
