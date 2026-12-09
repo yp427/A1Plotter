@@ -448,7 +448,8 @@ function draw(M) {
   if (r.y0 > 0) un.push(rect(0, 0, M.bedW, r.y0));
   for (const u of un) g.fillRect(...u);
   g.strokeStyle = C.gridMajor; g.lineWidth = 1; g.strokeRect(...rect(0, 0, M.bedW, M.bedH));
-  g.strokeStyle = C.accent; g.globalAlpha = 0.75; g.setLineDash([6, 4]); g.strokeRect(...rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1)); g.setLineDash([]); g.globalAlpha = 1;
+  const offArea = !!window.__exportBlocked && result.strokes.length > 0;
+  g.strokeStyle = offArea ? C.warn : C.accent; g.globalAlpha = 0.75; g.setLineDash([6, 4]); g.strokeRect(...rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1)); g.setLineDash([]); g.globalAlpha = 1;
   const [cx, cy] = T(M.centre); g.strokeStyle = C.accent2; g.globalAlpha = 0.7; g.beginPath(); g.moveTo(cx - 6, cy); g.lineTo(cx + 6, cy); g.moveTo(cx, cy - 6); g.lineTo(cx, cy + 6); g.stroke(); g.globalAlpha = 1;
   g.fillStyle = C.mute; g.globalAlpha = 0.7; g.font = "10px 'JetBrains Mono', monospace"; g.fillText("FRONT OF PRINTER", ox + 6, oy - 6); g.globalAlpha = 1;
   drawRulers(g, M, W, H, ox, oy, k, C);
@@ -473,6 +474,11 @@ function draw(M) {
   }
   if (!simOn) for (const part of result.parts) strokePath(g, T, part.strokes, shownColour(itemColour(part.it)), lw);
   else drawSim(g, T, lw, C);
+  if (offArea && !simOn) {    // the ink that can't be plotted, in the warning colour
+    const big = 1e5, [ax, ay, aw, ah] = rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1);
+    g.save(); g.beginPath(); g.rect(-big, -big, 2 * big, 2 * big); g.rect(ax, ay, aw, ah); g.clip("evenodd");
+    strokePath(g, T, result.strokes, C.warn, Math.max(lw, 1.5)); g.restore();
+  }
   if (sel.size && !simOn) drawBox(g, T);
   floatUI(sel.size && !simOn ? T : null);
 }
@@ -1077,10 +1083,11 @@ $("grpBtn").onclick = group; $("ungrpBtn").onclick = ungroup; $("dupBtn").onclic
 function exportUI() {
   const M = machine();
   $("expWarn").textContent = M.bedW !== 180 || M.bedH !== 180 ? "The built-in template is A1 mini start and end code (180 × 180 bed). Another printer needs its own template: check the file before sending." : "";
-  $("exportBtn").disabled = !result.strokes.length || !!window.__exportBlocked;
+  const blocked = !!window.__exportBlocked && result.strokes.length > 0;
+  $("exportBtn").disabled = !result.strokes.length;
+  $("exportBtn").classList.toggle("blocked", blocked);
   $("exportBtn").dataset.tip = !items.length ? "Load a drawing to export" : window.__exportBlocked ? "Part of the drawing is outside the plotting area" : "Build the file for Bambu Studio";
   $("exportBtn").dataset.tipPos = "below";
-  if (window.__exportBlocked && result.strokes.length) $("expNote").textContent = "Move or shrink the drawing into the plotting area to export.";
 }
 function baseName() {
   const vis = items.filter(i => i.visible);
@@ -1110,9 +1117,13 @@ function exportOptions() {
   return { title: "A1 Plotter export", machine: { centre: M.centre, offX: M.machOffX, offY: M.machOffY, area: M.area },
     print: { placement: $("placement").checked }, plates: [{ name, strokes: result.strokes, pen: pen(), tip: M.tip }] };
 }
+// short-lived note under the top bar; editing clears it too
+let noteT = null;
+function flashNote(msg, ms = 5000) { $("expNote").textContent = msg; clearTimeout(noteT); noteT = setTimeout(() => { $("expNote").textContent = ""; }, ms); }
 $("exportBtn").onclick = async () => {
   clearTimeout(pending); compute();
-  if (!result.strokes.length || window.__exportBlocked) return;
+  if (!result.strokes.length) return;
+  if (window.__exportBlocked) { flashNote("Part of the drawing is outside the plotting area (shown in red). Move or shrink it to export."); return; }
   const btn = $("exportBtn"); btn.disabled = true; $("exportLab").textContent = "Building…";
   $("expWarn").textContent = "";
   try {
@@ -1121,7 +1132,7 @@ $("exportBtn").onclick = async () => {
     download(blob, fname);
     const s = plates[0].stats;
     $("exportLab").textContent = "Export .gcode.3mf"; exportUI();
-    $("expNote").textContent = `Saved ${fname} (${(blob.size / 1024).toFixed(0)} KB): ${s.lifts.toLocaleString()} pen lifts, about ${Math.max(1, Math.round(s.tTotal / 60))} min including homing.`;
+    flashNote(`Saved ${fname} (${(blob.size / 1024).toFixed(0)} KB): ${s.lifts.toLocaleString()} pen lifts, about ${Math.max(1, Math.round(s.tTotal / 60))} min including homing.`, 8000);
   } catch (e) {
     $("exportLab").textContent = "Export .gcode.3mf"; exportUI();
     $("expWarn").textContent = "Export failed: " + e.message;
