@@ -3555,16 +3555,19 @@ function appliesTo(e, x) {
   return true;
 }
 const targetsOf = e => formItems().filter(x => appliesTo(e, x));
-// halo settings the Halo tab edits: a group in a multi-selection has one group halo; other items their own
-function haloTargets() {
-  const out = [], seen = new Set();
-  for (const x of formItems().reverse()) {
-    const g = x.group;
-    // in a multi-selection any group member stands for its whole group, so a group's colours never get halos that cut each other
-    if (g != null && sel.size > 1) { if (!seen.has(g)) { seen.add(g); out.push(groupHaloSet(g)); } }
-    else out.push(x.set);
-  }
-  return out;   // top first
+// halo settings the Halo tab edits: one item's own, or the halo of exactly the selected set of items (one shape)
+const haloDefaults = () => Object.fromEntries(HALO_KEYS().map(k => [k, FORM_DEF[k]]));
+const sameIds = (a, b) => a.length === b.length && a.every(id => b.includes(id));
+function selHaloSet(create) {
+  const ids = [...sel];
+  let h = haloSets.find(x => sameIds(x.ids, ids));
+  if (!h && create) { h = { ids, s: haloDefaults(), _c: {} }; haloSets.push(h); }
+  return h;
+}
+function haloTargets(create = false) {
+  const it = single(); if (it) return [it.set];
+  if (sel.size < 2) return [];
+  const h = selHaloSet(create); return [h ? h.s : haloDefaults()];
 }
 const effMode = it => it.type === "image" && it.set.imgMode === "stipple" && !it.src.split ? "image:stipple" : it.type === "image" ? "image:trace" : it.type;
 
@@ -4152,18 +4155,17 @@ function compute() {
       if (!it.set.maskDraw) { per[i].strokes = []; per[i].edge = null; per[i].ghost = m.edge; }
       if (m.winEdge.length) per[i].edge = [...(per[i].edge || []), ...m.winEdge];
     }
-    const g = it.group, gBottom = g != null && per.findIndex(p => p.it.group === g) === i;
-    // group halo: one margin around all the members' ink, applied once the loop reaches the group's bottom member
-    const gh = g != null ? groupHalos.get(g) : null;
-    if (gh && gh.haloOn && gBottom) {
-      const all = per.filter(p => p.it.group === g).flatMap(p => p.strokes);
-      if (all.length) {
-        if (!groupHaloHold.has(g)) groupHaloHold.set(g, { _c: {} });
-        let h = null;
-        try { h = haloOf(groupHaloHold.get(g), all, penFor(it), gh); } catch (e) { console.error(e); }
-        if (h) { for (let j = 0; j < i; j++) if (per[j].it.group !== g) per[j].strokes = clipOut(per[j].strokes, h); per[i].edge = [...(per[i].edge || []), ...h.edge]; }
-      }
+    // selection halos: the set's items as one shape, applied at its top item; cuts every other item below that, its group's other colours included
+    for (const hs of haloSets) {
+      if (!hs.s.haloOn || !hs.ids.includes(it.id)) continue;
+      const mem = per.filter(p => hs.ids.includes(p.it.id));
+      if (mem[mem.length - 1] !== per[i]) continue;
+      const all = mem.flatMap(p => p.strokes); if (!all.length) continue;
+      let h = null;
+      try { h = haloOf(hs, all, penFor(it), hs.s); } catch (e) { console.error(e); }
+      if (h) { for (let j = 0; j < i; j++) if (!hs.ids.includes(per[j].it.id)) per[j].strokes = clipOut(per[j].strokes, h); per[i].edge = [...(per[i].edge || []), ...h.edge]; }
     }
+    const g = it.group, gBottom = g != null && per.findIndex(p => p.it.group === g) === i;
     // group mask: the whole group's shape, applied once the loop reaches the group's bottom member
     const gs = g != null ? groupMasks.get(g) : null;
     if (gs && gs.maskOn && gBottom) {
@@ -4668,13 +4670,23 @@ function renderList() {
 const groupNames = new Map();
 // group-level masks (settings like an item's mask*), their cache holders and notes; collapsed groups in the list
 const groupMasks = new Map(), groupMaskHold = new Map(), groupMaskNote = new Map(), collapsed = new Set();
-// group-level halos: one margin around all the members' ink, cutting only the items below the group
-const groupHalos = new Map(), groupHaloHold = new Map();
+// selection halos: a set of 2+ items joined into one shape with one margin around it ({ ids, s: halo settings, _c: cache })
+let haloSets = [];
 const HALO_KEYS = () => Object.keys(FORM_DEF).filter(k => k.startsWith("halo"));
-const groupHaloSet = g => { if (!groupHalos.has(g)) groupHalos.set(g, Object.fromEntries(HALO_KEYS().map(k => [k, FORM_DEF[k]]))); return groupHalos.get(g); };
+// drop deleted items from halo sets; a set left with one item hands its halo to that item (if it has none of its own)
+function pruneHalos() {
+  const live = new Set(items.map(i => i.id));
+  haloSets = haloSets.filter(h => {
+    h.ids = h.ids.filter(id => live.has(id));
+    if (h.ids.length >= 2) return true;
+    const it = h.ids.length && byId(h.ids[0]);
+    if (it && h.s.haloOn && !it.set.haloOn) Object.assign(it.set, h.s);
+    return false;
+  });
+}
 const MASK_KEYS = () => Object.keys(FORM_DEF).filter(k => k.startsWith("mask"));
 const groupMaskSet = g => { if (!groupMasks.has(g)) groupMasks.set(g, Object.fromEntries(MASK_KEYS().map(k => [k, FORM_DEF[k]]))); return groupMasks.get(g); };
-function pruneGroups() { const live = new Set(items.map(i => i.group)); for (const M of [groupMasks, groupHalos]) for (const g of [...M.keys()]) if (!live.has(g)) M.delete(g); }
+function pruneGroups() { const live = new Set(items.map(i => i.group)); for (const g of [...groupMasks.keys()]) if (!live.has(g)) groupMasks.delete(g); pruneHalos(); }
 function groupName(g, mem) { return groupNames.get(g) || `Group (${mem.length})`; }
 function mkRow(o) {
   const row = document.createElement("div");
@@ -4841,7 +4853,7 @@ function loadForm() {
   // each field shows the top selected item it applies to
   const show = e => targetsOf(e).at(-1) || it;
   for (const e of KEYED) { if (e.dataset.k === "gType" || e.closest("#maskPop")) continue; if (!e.closest("#paneHalo")) writeEl(e, show(e).set[e.dataset.k]); }
-  const H = haloTargets(); for (const e of $("haloSec").querySelectorAll("[data-k]")) writeEl(e, H[0][e.dataset.k]);
+  const H = haloTargets(); if (H.length) for (const e of $("haloSec").querySelectorAll("[data-k]")) writeEl(e, H[0][e.dataset.k]);
   mixedUI();
   $("thinNum").value = show($("thin")).set.thin;
   for (const [grp, k] of [["lineMode", "lineMode"], ["imgMode", "imgMode"], ["m3style", "m3style"]]) {
@@ -4859,8 +4871,6 @@ function mixedUI() {
   const differs = (L, get) => many && L.length > 1 && L.some(x => JSON.stringify(get(x)) !== JSON.stringify(get(L[0])));
   const mark = (lab, m) => { lab.classList.toggle("mixed", m); if (m) { lab.title = MIXED_TIP; lab.dataset.mx = "1"; } else if (lab.dataset.mx) { lab.removeAttribute("title"); delete lab.dataset.mx; } };
   for (const e of $("paneDraw").querySelectorAll("[data-k]")) { const lab = e.closest("label"); if (lab) mark(lab, differs(targetsOf(e), x => x.set[e.dataset.k])); }
-  const H = haloTargets();
-  for (const e of $("haloSec").querySelectorAll("[data-k]")) { const lab = e.closest("label"); if (lab) mark(lab, differs(H, h => h[e.dataset.k])); }
   for (const [id, k] of [["lineMode", "lineMode"], ["imgMode", "imgMode"], ["m3style", "m3style"], ["fillTiles", "pattern"]]) $(id).classList.toggle("mixed", differs(targetsOf($(id)), x => x.set[k]));
   $("grpNote").hidden = !many;
 }
@@ -4900,11 +4910,10 @@ function sectionUI0() {
   if (!one) $("posSec").querySelectorAll("input,select,button").forEach(e => e.disabled = !any || selItems().some(x => x.locked));
   else { $("posSec").querySelectorAll("input,select,button").forEach(e => e.disabled = one.locked); $("rotDeg").disabled = one.locked; $("unit").disabled = false; }
   if (!it) return;
-  const H = haloTargets(), gh = H.length === 1 && H[0] !== it.set;
-  $("haloOnTxt").textContent = H.length > 1 ? "Blank a margin around each selected item" : gh ? "Blank a margin around this group" : "Blank a margin around this item";
-  $("haloTip").textContent = (gh ? "Lines of every item below the group are cut away inside the margin, so the group stays readable over a busy picture. The group's own colours are not cut."
-    : "Lines of every item below this one are cut away inside the margin, so text stays readable over a busy picture.")
-    + (H.length > 1 ? " Each selected item (a whole group counts as one) gets its own halo." : "");
+  $("haloOnTxt").textContent = many ? "Blank a margin around the selection" : "Blank a margin around this item";
+  $("haloTip").textContent = many
+    ? `The ${sel.size} selected items are joined into one shape and the margin goes around it. Lines of every other item below the top selected item are cut away inside it, other colours of the same image included. This halo belongs to exactly this set of items: select the same items again to change it.`
+    : "Lines of every item below this one are cut away inside the margin, so text stays readable over a busy picture.";
   const rep = id => targetsOf($(id)).at(-1) || it;
   // fill
   if (!$("fillSec").hidden) {
@@ -5009,7 +5018,7 @@ for (const e of KEYED) {
     if (e.type === "number" && !isFinite(v)) return;
     if (!it) {   // several items: halo to each item (a whole group has one); drawing settings to every item the control fits
       const k = e.dataset.k;
-      if (e.closest("#paneHalo")) for (const h of haloTargets()) h[k] = v;
+      if (e.closest("#paneHalo")) for (const h of haloTargets(true)) h[k] = v;
       else {
         if (e.id === "font" && v === "__add") { $("fontIn").click(); writeEl(e, lead().set.font); return; }
         for (const x of targetsOf(e)) {
@@ -5293,6 +5302,10 @@ function resplit(it, tol, selectAll = false) {
     list = [one];
   } else list = splitItems(it.src.raster, name, tol, old);
   items = items.filter(x => !old.includes(x));
+  // halo sets that held any of the old inks now hold all the new ones
+  const oldIds = old.map(x => x.id);
+  for (const h of haloSets) if (h.ids.some(id => oldIds.includes(id))) h.ids = [...h.ids.filter(id => !oldIds.includes(id)), ...list.map(x => x.id)];
+  pruneHalos();
   const g = list.length > 1 ? (g0 ?? nextGroup++) : null;
   if (g != null && (!groupNames.has(g) || /\(\d+ (colours|inks)\)$/.test(groupNames.get(g)))) groupNames.set(g, `${stripExt(name)} (${list.length} inks)`);
   for (const x of list) { x.view = { ...view }; x.group = g; }
@@ -5429,8 +5442,11 @@ function duplicate() {
   const gmap = new Map(), tmap = new Map(), copies = [];
   for (const it of L) { const c = cloneItem(it); c.view.cx += 5; c.view.cy -= 5;
     if (it.src.splitToken) { if (!tmap.has(it.src.splitToken)) tmap.set(it.src.splitToken, {}); c.src = { ...it.src, splitToken: tmap.get(it.src.splitToken) }; }
-    if (it.group != null) { if (!gmap.has(it.group)) { const g = nextGroup++; gmap.set(it.group, g); groupNames.set(g, (groupNames.get(it.group) || "Group") + " copy"); if (groupMasks.has(it.group)) groupMasks.set(g, { ...groupMasks.get(it.group) }); if (groupHalos.has(it.group)) groupHalos.set(g, { ...groupHalos.get(it.group) }); } c.group = gmap.get(it.group); }
+    if (it.group != null) { if (!gmap.has(it.group)) { const g = nextGroup++; gmap.set(it.group, g); groupNames.set(g, (groupNames.get(it.group) || "Group") + " copy"); if (groupMasks.has(it.group)) groupMasks.set(g, { ...groupMasks.get(it.group) }); } c.group = gmap.get(it.group); }
     copies.push(c); }
+  // halo sets made only of copied items come along
+  const idm = new Map(L.map((it, k) => [it.id, copies[k].id]));
+  for (const h of [...haloSets]) if (h.ids.every(id => idm.has(id))) haloSets.push({ ids: h.ids.map(id => idm.get(id)), s: { ...h.s }, _c: {} });
   items.push(...copies); sel = new Set(copies.map(c => c.id)); selChanged(); update(true);
 }
 function deleteSel() { if (!sel.size) return; items = items.filter(i => !sel.has(i.id)); pruneGroups(); sel.clear(); selChanged(); update(false); commitNow(); }
@@ -5793,10 +5809,10 @@ for (const b of document.querySelectorAll("[data-revert]")) b.onclick = () => { 
 const HIST_MAX = 100;
 let undoStack = [], redoStack = [], curSnap = null, commitT = null, restoring = false;
 function snap() {
-  return { items: items.map(it => ({ ...it, view: { ...it.view }, set: JSON.parse(JSON.stringify(it.set)) })), sel: [...sel], groupNames: new Map(groupNames), groupMasks: new Map([...groupMasks].map(([k, v]) => [k, { ...v }])), groupHalos: new Map([...groupHalos].map(([k, v]) => [k, { ...v }])),
+  return { items: items.map(it => ({ ...it, view: { ...it.view }, set: JSON.parse(JSON.stringify(it.set)) })), sel: [...sel], groupNames: new Map(groupNames), groupMasks: new Map([...groupMasks].map(([k, v]) => [k, { ...v }])), haloSets: haloSets.map(h => ({ ids: [...h.ids], s: { ...h.s } })),
            globals: GLOBAL_IDS.map(e => readEl(e)) };
 }
-const snapKey = s => JSON.stringify([s.items.map(it => [it.id, it.type, it.name, it.visible, it.locked, it.colour, it.group, it.view, it.set]), s.globals, [...s.groupNames], [...s.groupMasks], [...(s.groupHalos || [])]]);
+const snapKey = s => JSON.stringify([s.items.map(it => [it.id, it.type, it.name, it.visible, it.locked, it.colour, it.group, it.view, it.set]), s.globals, [...s.groupNames], [...s.groupMasks], (s.haloSets || []).map(h => [h.ids, h.s])]);
 function commitNow() {
   clearTimeout(commitT); commitT = null;
   if (restoring) return;
@@ -5815,7 +5831,7 @@ function restore(s) {
   sel = new Set(s.sel.filter(id => items.some(i => i.id === id)));
   groupNames.clear(); for (const [k, v] of s.groupNames) groupNames.set(k, v);
   groupMasks.clear(); for (const [k, v] of s.groupMasks || []) groupMasks.set(k, { ...v });
-  groupHalos.clear(); for (const [k, v] of s.groupHalos || []) groupHalos.set(k, { ...v });
+  haloSets = (s.haloSets || []).map(h => ({ ids: [...h.ids], s: { ...h.s }, _c: {} }));
   GLOBAL_IDS.forEach((e, i) => writeEl(e, s.globals[i]));
   savePen();
   drag = null;
