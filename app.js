@@ -818,6 +818,75 @@ function layout(M, W, H) {
 const STARS = (() => { let s = 7; const r = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646; return Array.from({ length: 110 }, () => ({ x: r(), y: r(), z: r() < 0.25 ? 2.5 : r() < 0.6 ? 2 : 1.5, b: r() < 0.3 })); })();
 let sim = { t: 1, playing: false, raf: 0, cum: [], total: 0, cols: [] };
 let sliderRaf = 0, sliderLive = false;   // 3D camera slider moving: draw live outlines
+// ---------- Original view (view only): each imported item's source as it is: a photo as the photo, an SVG in its own
+// fills and strokes. Text, patterns and 3D models have no source file and keep drawing their lines. Masks and halos
+// don't apply here. Colour items of one import share one source, so it's drawn once per import.
+let origView = false, origHold = false;
+const origOn = () => origView || origHold;
+const hasSource = it => it.type === "svg" || it.type === "image";
+let srcSeq = 0;
+const srcId = o => o.__src || (o.__src = ++srcSeq);
+function srcKey(it) { return (it.type === "svg" ? "s" + idOfBase(it) : it.src.splitToken ? "t" + srcId(it.src.splitToken) : "i" + it.id) + JSON.stringify(it.view); }
+function rasterCanvas(r) {
+  if (!r._cv) { const c = document.createElement("canvas"); c.width = r.W; c.height = r.H; c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(r.rgb), r.W, r.H), 0, 0); r._cv = c; }
+  return r._cv;
+}
+function drawSourceImage(g, T, it) {
+  const r = it.src.raster, b = baseOf(it), fr = b.find(sh => sh.frameOnly) || (b.length === 1 ? b[0] : null);
+  if (!fr) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const rr of fr.rings) for (const p of rr.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+  // item units are y-up: the image's top-left corner is (x0, y1)
+  const [tl, tr, bl] = placeShapes(it, [{ rings: [{ pts: [{ x: x0, y: y1 }, { x: x1, y: y1 }, { x: x0, y: y0 }], closed: false }] }]).shapes[0].rings[0].pts.map(p => T(p));
+  g.save(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+  g.transform((tr[0] - tl[0]) / r.W, (tr[1] - tl[1]) / r.W, (bl[0] - tl[0]) / r.H, (bl[1] - tl[1]) / r.H, tl[0], tl[1]);
+  g.drawImage(rasterCanvas(r), 0, 0); g.restore();
+}
+const lumHex = l => { const v = Math.round(Math.max(0, Math.min(1, l == null ? 0 : l)) * 255).toString(16).padStart(2, "0"); return "#" + v + v + v; };
+function drawSourceSvg(g, T, it, k) {
+  const sh = placeShapes(it, it.src.base).shapes, sc = Math.sqrt(Math.abs(it.view.sx * it.view.sy)) * k;
+  g.save();
+  for (const s of sh) {
+    const rings = s.rings.filter(r => r.pts.length);
+    if (!rings.length) continue;
+    if (s.filled) {
+      g.beginPath();
+      for (const r of rings) { g.moveTo(...T(r.pts[0])); for (let i = 1; i < r.pts.length; i++) g.lineTo(...T(r.pts[i])); g.closePath(); }
+      g.fillStyle = shownColour(s.fillHex || lumHex(s.fillLum)); g.fill("evenodd");
+    }
+    if (s.stroked && s.sw > 0) {
+      g.beginPath();
+      for (const r of rings) { g.moveTo(...T(r.pts[0])); for (let i = 1; i < r.pts.length; i++) g.lineTo(...T(r.pts[i])); if (r.closed) g.closePath(); }
+      g.strokeStyle = shownColour(s.strokeHex || lumHex(s.strokeLum)); g.lineWidth = Math.max(0.5, s.sw * sc);
+      g.lineCap = s.cap || "butt"; g.lineJoin = s.join || "miter"; g.miterLimit = s.miter || 4; g.stroke();
+    }
+  }
+  g.restore();
+}
+// live = a drag is under way: selected items without a source are drawn as outlines by the caller
+function drawOriginal(g, T, k, lw, live) {
+  const done = new Set(), partOf = new Map(result.parts.map(p => [p.it, p]));
+  for (const it of items) {
+    if (hasSource(it)) {
+      const key = srcKey(it);
+      if (done.has(key)) continue;
+      const mem = items.filter(x => hasSource(x) && srcKey(x) === key);
+      if (!mem.some(x => x.visible)) continue;
+      done.add(key);
+      try { it.type === "svg" ? drawSourceSvg(g, T, it, k) : drawSourceImage(g, T, it); } catch (e) { console.error(e); }
+    } else if (!(live && sel.has(it.id))) { const p = partOf.get(it); if (p) drawPart(g, T, p, lw); }
+  }
+}
+function origUI() {
+  const on = origOn();
+  for (const b of document.querySelectorAll("#viewSeg button")) b.setAttribute("aria-pressed", String((b.dataset.v === "orig") === on));
+  document.querySelector(".simbar").classList.toggle("orig", on);
+}
+function setOrig(v, hold) {
+  if (hold) origHold = v; else origView = v;
+  if (origOn() && sim.t < 1) { simStop(); sim.t = 1; simUI(); }
+  origUI(); draw(machine());
+}
 function draw(M) {
   const cv = $("cv"), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
   cv.width = W * dpr; cv.height = H * dpr;
@@ -855,9 +924,10 @@ function draw(M) {
   $("areaLab").textContent = `PLOTTING AREA ${+(M.area.x1 - M.area.x0).toFixed(1)} × ${+(M.area.y1 - M.area.y0).toFixed(1)} MM`;
   const P = pen(), lw = $("trueW").checked ? Math.max(0.6, P.penW * k) : 1;
   if ((drag && drag.h) || sliderLive) {        // live drag or 3D slider: outlines of the moving items only; everything recomputes on release
-    for (const part of result.parts) if (!sel.has(part.it.id)) drawPart(g, T, part, lw);
+    if (origOn()) drawOriginal(g, T, k, lw, true);
+    else for (const part of result.parts) if (!sel.has(part.it.id)) drawPart(g, T, part, lw);
     g.lineWidth = 1;
-    for (const it of selItems()) { g.strokeStyle = shownColour(itemColour(it)); g.beginPath();
+    for (const it of selItems()) { if (origOn() && hasSource(it)) continue; g.strokeStyle = shownColour(itemColour(it)); g.beginPath();
       const sh = placeShapes(it, baseOf(it)).shapes, lim = 20000; let n = 0;
       for (const s of sh) for (const rr of s.rings) { if (n > lim) break; n += rr.pts.length; g.moveTo(...T(rr.pts[0])); for (const p of rr.pts.slice(1)) g.lineTo(...T(p)); if (rr.closed) g.closePath(); }
       g.stroke(); }
@@ -869,22 +939,23 @@ function draw(M) {
     }
     return;
   }
-  const simOn = sim.t < 1 && result.strokes.length;
-  if ($("showTravel").checked && result.strokes.length) {
+  const orig = origOn(), simOn = !orig && sim.t < 1 && result.strokes.length;
+  if ($("showTravel").checked && result.strokes.length && !orig) {
     g.strokeStyle = C.warn; g.globalAlpha = 0.55; g.lineWidth = 0.8; g.beginPath();
     let p = { x: M.centre.x - M.offX, y: M.centre.y - M.offY };
     const nT = simOn ? simIndex().i + 1 : result.strokes.length;
     for (const s of result.strokes.slice(0, nT)) { g.moveTo(...T(p)); g.lineTo(...T(s.pts[0])); p = s.pts.at(-1); }
     g.stroke(); g.globalAlpha = 1;
   }
-  if (!simOn) for (const part of result.parts) drawPart(g, T, part, lw);
+  if (orig) drawOriginal(g, T, k, lw, false);
+  else if (!simOn) for (const part of result.parts) drawPart(g, T, part, lw);
   else drawSim(g, T, lw, C);
-  if (result.ghosts && result.ghosts.length && !simOn) {   // masks that aren't drawn: dashed outline, not plotted
+  if (result.ghosts && result.ghosts.length && !simOn && !orig) {   // masks that aren't drawn: dashed outline, not plotted
     g.save(); g.setLineDash([4, 3]); g.globalAlpha = 0.7;
     for (const gh of result.ghosts) strokePath(g, T, gh.edge, shownColour(itemColour(gh.it)), 1);
     g.restore();
   }
-  if (plotChecks.last.hot.length && !simOn && !drag) {   // heavy-ink areas: light amber tint with a solid outline around each area
+  if (plotChecks.last.hot.length && !simOn && !drag && !orig) {   // heavy-ink areas: light amber tint with a solid outline around each area
     const c = plotChecks.last.cell, H = plotChecks.last.hot, key = (x, y) => Math.round(x / c) + "," + Math.round(y / c), on = new Set(H.map(h => key(h.x, h.y)));
     g.save(); g.fillStyle = C.accent2; g.globalAlpha = 0.22;
     for (const h of H) g.fillRect(...rect(h.x, h.y, h.x + c, h.y + c));
@@ -898,7 +969,7 @@ function draw(M) {
     }
     g.stroke(); g.restore();
   }
-  if (offArea && !simOn) {    // the ink that can't be plotted, in the warning colour
+  if (offArea && !simOn && !orig) {    // the ink that can't be plotted, in the warning colour
     const big = 1e5, [ax, ay, aw, ah] = rect(M.area.x0, M.area.y0, M.area.x1, M.area.y1);
     g.save(); g.beginPath(); g.rect(-big, -big, 2 * big, 2 * big); g.rect(ax, ay, aw, ah); g.clip("evenodd");
     strokePath(g, T, result.strokes, C.warn, Math.max(lw, 1.5)); g.restore();
@@ -1001,7 +1072,7 @@ function simUI() {
 }
 function simStop() { sim.playing = false; cancelAnimationFrame(sim.raf); simUI(); }
 function simPlay() {
-  if (!result.strokes.length) return;
+  if (!result.strokes.length || origOn()) return;
   if (sim.playing) return simStop();
   if (sim.t >= 1) sim.t = 0;
   sim.playing = true;
@@ -1017,6 +1088,7 @@ function simPlay() {
   simUI(); sim.raf = requestAnimationFrame(step);
 }
 $("simPlay").onclick = simPlay;
+for (const b of document.querySelectorAll("#viewSeg button")) b.onclick = () => setOrig(b.dataset.v === "orig", false);
 $("simRange").addEventListener("input", () => { if (sim.playing) { sim.playing = false; cancelAnimationFrame(sim.raf); } sim.t = +$("simRange").value / 1000; simUI(); draw(machine()); });
 $("trueW").addEventListener("input", () => draw(machine()));
 
@@ -1580,14 +1652,18 @@ function splitItems(r, name, count, old = [], S = null) {
 }
 function inkName(name, S, cols) {
   const main = cols.reduce((b, j) => S.colours[j].n > S.colours[b].n ? j : b, cols[0]);
+  // the colour around the image's border is the background (paper, hidden by default)
+  if (cols.every(j => S.colours[j].paper) && cols.some(j => S.colours[j].bg)) return `${stripExt(name)} – Background`;
   return `${stripExt(name)} – ${colourName(S.colours[main].hex)}${cols.every(j => S.colours[j].paper) ? " (paper)" : ""}`;
 }
+// a name the user typed (not the automatic one) is kept through rebuilds, Separate and Shade of
+const customName = it => it.src.split && it.src.inkCols ? it.name !== inkName(it.src.baseName || it.name, it.src.split, it.src.inkCols) : false;
 function makeInkItem(r, name, S, token, cols, old = []) {
   const main = cols.reduce((b, j) => S.colours[j].n > S.colours[b].n ? j : b, cols[0]), c = S.colours[main];
   const it = newItem("image", inkName(name, S, cols), { raster: r, split: S, inkCols: cols, splitToken: token, baseName: name });
   it.mmPerUnit = 25.4 / 96; it.origColour = c.hex; it.visible = !cols.every(j => S.colours[j].paper);
   const m = old.length ? old.reduce((b, o) => labD(o.origColour, c.hex) < labD(b.origColour, c.hex) ? o : b) : null;
-  if (m) { it.set = JSON.parse(JSON.stringify(m.set)); if (m.src.split && labD(m.origColour, c.hex) < 20) { it.visible = m.visible; it.colour = m.colour; it.locked = m.locked; } }
+  if (m) { it.set = JSON.parse(JSON.stringify(m.set)); if (m.src.split && labD(m.origColour, c.hex) < 20) { it.visible = m.visible; it.colour = m.colour; it.locked = m.locked; if (customName(m)) it.name = m.name; } }
   it.set.imgMode = "trace";
   const cap = Math.min(cols.length, 3);
   it.set.shades = String(m && m.src.split ? Math.min(cap, Math.max(1, +m.set.shades || 1)) : Math.min(cap, shadeCap(it)));
@@ -1602,13 +1678,14 @@ function inkGroupName(it) {
 function separateColour(it, j) {
   const S = it.src.split, rest = it.src.inkCols.filter(q => q !== j);
   if (!rest.length) return;
-  const name = it.src.baseName || it.name;
+  const name = it.src.baseName || it.name, own = customName(it);
   const lone = makeInkItem(it.src.raster, name, S, it.src.splitToken, [j], [it]);
+  lone.name = inkName(name, S, [j]);
   lone.visible = true; lone.colour = null; lone.group = it.group; lone.view = { ...it.view };
   lone.set.shades = "1";
   it.src = { ...it.src, inkCols: rest }; it._c = {};
   const main = rest.reduce((b, q) => S.colours[q].n > S.colours[b].n ? q : b, rest[0]);
-  it.origColour = S.colours[main].hex; it.name = inkName(name, S, rest);
+  it.origColour = S.colours[main].hex; if (!own) it.name = inkName(name, S, rest);
   it.set.shades = String(Math.max(1, Math.min(+it.set.shades || 1, rest.length)));
   // darker colour goes above in the list (plots later)
   const at = items.indexOf(it);
@@ -1618,8 +1695,9 @@ function separateColour(it, j) {
 // Shade of: an ink joins another ink as shades of the same pen
 function joinInk(it, target) {
   const S = target.src.split, cols = [...target.src.inkCols, ...it.src.inkCols].sort((a, b) => Colours.lab(...hexRgb(S.colours[b].hex))[0] - Colours.lab(...hexRgb(S.colours[a].hex))[0]);
+  const own = customName(target);
   target.src = { ...target.src, inkCols: cols }; target._c = {};
-  target.name = inkName(target.src.baseName || target.name, S, cols); target.visible = true;
+  if (!own) target.name = inkName(target.src.baseName || target.name, S, cols); target.visible = true;
   target.set.shades = String(Math.min(cols.length, 3, Math.max(+target.set.shades || 1, shadeCap(target))));
   items = items.filter(x => x !== it);
   inkGroupName(target); sel = new Set([target.id]); closePicker(); selChanged(); update(true);
@@ -2175,6 +2253,7 @@ document.addEventListener("keydown", e => {
     if (k === "+" || k === "=") return zoomBy(1.25);
     if (k === "-" || k === "_") return zoomBy(0.8);
     if (k === "0") return zoomFit();
+    if (k === "o") { e.preventDefault(); if (!e.repeat && !origHold) setOrig(true, true); return; }
   }
   if ((e.key === "Delete" || e.key === "Backspace") && sel.size && !mod) { e.preventDefault(); deleteSel(); }
   else if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
@@ -2197,6 +2276,8 @@ const touches = new Map();
 function setTool(t) { tool = t; $("toolSel").classList.toggle("on", t === "sel"); $("toolPan").classList.toggle("on", t === "pan"); cv.style.cursor = t === "pan" ? "grab" : "default"; }
 $("toolSel").onclick = () => setTool("sel");
 $("toolPan").onclick = () => setTool("pan");
+document.addEventListener("keyup", e => { if (e.key.toLowerCase() === "o" && origHold) setOrig(false, true); });
+window.addEventListener("blur", () => { if (origHold) setOrig(false, true); });
 document.addEventListener("keyup", e => { if (e.key === " ") { spaceDown = false; if (!panDrag) cv.style.cursor = tool === "pan" ? "grab" : "default"; } });
 function zoomUI() { $("zoomLab").textContent = Math.round(view.z * 100) + "%"; }
 function zoomAt(sx, sy, f) {

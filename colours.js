@@ -129,7 +129,7 @@ const Colours = (() => {
 
   const labDist = (a, c) => { if (darkImg(a) && darkImg(c)) return 0; const p = lab(...a.map(Math.round)), q = lab(...c.map(Math.round)); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
   // Stage B: merge real colours (shared rules, or down to `count`), mark paper, clean up.
-  // Returns { colours:[{hex, n, paper}], labels (index into colours), auto, max }.
+  // Returns { colours:[{hex, n, paper, bg}], labels (index into colours), auto, max }.
   function split(A, count) {
     const entries = A.real.map(q => ({ key: q.c, v: q.v, n: q.n }));
     // largest count the rules allow (near-blacks always one), and the automatic count
@@ -157,7 +157,7 @@ const Colours = (() => {
     const n = new Array(centres.length).fill(0);
     for (let i = 0; i < N; i++) n[lb[i]]++;
     const paper = paperFlags(A, centres, lb, map);
-    const colours = centres.map((c, j) => ({ hex: rgbHex(c.v), n: n[j], paper: paper[j] }));
+    const colours = centres.map((c, j) => ({ hex: rgbHex(c.v), n: n[j], paper: paper[j], bg: j === paper.bg }));
     return { colours, labels: lb, auto, max: Math.max(maxN, auto), W: A.W, H: A.H, up: A.up };
   }
   // paper: the colour around the image's border, and light neutral colours (whites, creams, light greys)
@@ -167,11 +167,13 @@ const Colours = (() => {
     let tot = 0;
     for (let x = 0; x < W; x++) { cnt[at(x)]++; cnt[at((H - 1) * W + x)]++; tot += 2; }
     for (let y = 1; y < H - 1; y++) { cnt[at(y * W)]++; cnt[at(y * W + W - 1)]++; tot += 2; }
-    const top = cnt.indexOf(Math.max(...cnt));
-    return centres.map((c, j) => {
+    const top = cnt.indexOf(Math.max(...cnt)), bg = cnt[top] >= 0.4 * tot ? top : -1;
+    const flags = centres.map((c, j) => {
       const l = lab(...c.v.map(Math.round));
-      return (j === top && cnt[j] >= 0.4 * tot) || (l[0] > 55 && Math.hypot(l[1], l[2]) < 15);
+      return j === bg || (l[0] > 55 && Math.hypot(l[1], l[2]) < 15);
     });
+    flags.bg = bg;      // the background: the colour around the image's border (-1 if no colour holds 40% of it)
+    return flags;
   }
   // majority filter, then specks and slivers (smaller than ~1.5 original px across) join their neighbour
   function cleanup(lb, W, H, k, up, labs) {
