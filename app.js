@@ -97,7 +97,7 @@ function selGroup() {
   const L = selItems(), g = L[0].group;
   return g != null && L.every(x => x.group === g) && items.filter(x => x.group === g).length === L.length ? g : null;
 }
-// items the Drawing tab edits: every selected item (list order); lead = the one whose values the form shows (the top one)
+// items the Source and Lines tabs edit: every selected item (list order); lead = the one whose values the form shows (the top one)
 const formItems = () => selItems();
 const lead = () => single() || formItems().at(-1) || null;
 const multi = () => sel.size > 1;
@@ -1423,9 +1423,8 @@ function mixedUI() {
   const many = multi();
   const differs = (L, get) => many && L.length > 1 && L.some(x => JSON.stringify(get(x)) !== JSON.stringify(get(L[0])));
   const mark = (lab, m) => { lab.classList.toggle("mixed", m); if (m) { lab.title = MIXED_TIP; lab.dataset.mx = "1"; } else if (lab.dataset.mx) { lab.removeAttribute("title"); delete lab.dataset.mx; } };
-  for (const e of $("paneDraw").querySelectorAll("[data-k]")) { const lab = e.closest("label"); if (lab) mark(lab, differs(targetsOf(e), x => x.set[e.dataset.k])); }
+  for (const e of document.querySelectorAll("#paneDraw [data-k], #paneLines [data-k]")) { const lab = e.closest("label"); if (lab) mark(lab, differs(targetsOf(e), x => x.set[e.dataset.k])); }
   for (const [id, k] of [["lineMode", "lineMode"], ["imgMode", "imgMode"], ["m3style", "m3style"], ["fillTiles", "pattern"]]) $(id).classList.toggle("mixed", differs(targetsOf($(id)), x => x.set[k]));
-  $("grpNote").hidden = !many;
 }
 function refreshLabels() {
   const L = (id, f) => { const e = $(id + "Val"); if (e) e.textContent = f(+$(id).value); };
@@ -1458,13 +1457,13 @@ function sectionUI0() {
   }
   $("selNote").hidden = !many;
   if (many) $("selNote").textContent = g != null
-    ? `Whole group selected (${L.length} items): move, resize, rotate, mirror and align them together. Drawing and Halo set the whole group.`
-    : `${sel.size} items selected: move, resize, rotate, mirror and align them together. Drawing and Halo set every selected item a setting fits.`;
+    ? `Whole group selected (${L.length} items): move, resize, rotate, mirror and align them together. Source, Lines and Halo set the whole group.`
+    : `${sel.size} items selected: move, resize, rotate, mirror and align them together. Source, Lines and Halo set every selected item a setting fits.`;
   if (!one) $("posSec").querySelectorAll("input,select,button").forEach(e => e.disabled = !any || selItems().some(x => x.locked));
   else { $("posSec").querySelectorAll("input,select,button").forEach(e => e.disabled = one.locked); $("rotDeg").disabled = one.locked; $("unit").disabled = false; }
   if (!it) return;
   $("haloOnTxt").textContent = many ? "Blank a margin around the selection" : "Blank a margin around this item";
-  $("haloTip").textContent = many
+  $("haloTip").dataset.help = many
     ? `The ${sel.size} selected items are joined into one shape and the margin goes around it. Lines of every other item below the top selected item are cut away inside it, other colours of the same image included. This halo belongs to exactly this set of items: select the same items again to change it.`
     : "Lines of every item below this one are cut away inside the margin, so text stays readable over a busy picture.";
   const rep = id => targetsOf($(id)).at(-1) || it;
@@ -2504,12 +2503,70 @@ function panelUI() {
   const L = selItems(), groups = new Set(L.map(x => x.group));
   $("selName").textContent = one ? one.name : groups.size === 1 && L[0].group != null ? groupName(L[0].group, L) : `${L.length} items`;
   $("selType").textContent = one ? typeLabel(one) : groups.size === 1 && L[0].group != null ? `group of ${L.length}` : "selection";
-  const show = it ? activeTab : "posSec";
-  for (const b of document.querySelectorAll(".tabs button")) { b.disabled = b.dataset.pane !== "posSec" && !it; b.setAttribute("aria-selected", String(b.dataset.pane === show)); }
-  $("posPane").hidden = show !== "posSec"; $("paneDraw").hidden = show !== "paneDraw"; $("paneHalo").hidden = show !== "paneHalo";
+  // a tab with no section for this item is greyed; if it was open, the next one that fits shows (the choice is kept for later items)
+  const PANE = { posSec: "posPane", paneDraw: "paneDraw", paneLines: "paneLines", paneHalo: "paneHalo" };
+  const has = p => p === "posSec" || (!!it && [...$(PANE[p]).querySelectorAll(":scope > details")].some(d => !d.hidden));
+  const show = has(activeTab) ? activeTab : has("paneDraw") ? "paneDraw" : "posSec";
+  for (const b of document.querySelectorAll(".tabs button")) { b.disabled = !has(b.dataset.pane); b.setAttribute("aria-selected", String(b.dataset.pane === show)); }
+  for (const p in PANE) $(PANE[p]).hidden = show !== p;
+  $("grpNote").hidden = !multi() || (show !== "paneDraw" && show !== "paneLines");
   if (it) { const f = targetsOf($("fillSec")).at(-1) || it; for (const b of document.querySelectorAll("#fillTiles button")) b.setAttribute("aria-pressed", String(b.dataset.v === f.set.pattern)); }
 }
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => { activeTab = b.dataset.pane; panelUI(); };
+
+// ---------- help: hover (or tap) a circled ? for the details ----------
+const helpPop = document.createElement("div"); helpPop.className = "helppop"; helpPop.hidden = true; helpPop.setAttribute("role", "tooltip"); document.body.appendChild(helpPop);
+let helpPin = null;
+const helpOf = t => t && t.closest ? t.closest(".help") : null;
+function helpShow(b) {
+  helpPop.textContent = b.dataset.help || ""; helpPop.hidden = false;
+  const r = b.getBoundingClientRect(), w = helpPop.offsetWidth, h = helpPop.offsetHeight;
+  const x = Math.max(8, Math.min(r.right + 6, innerWidth - 8) - w);
+  let y = r.bottom + 6; if (y + h > innerHeight - 8) y = Math.max(8, r.top - 6 - h);
+  helpPop.style.left = x + "px"; helpPop.style.top = y + "px";
+}
+function helpHide() { helpPop.hidden = true; helpPin = null; }
+document.addEventListener("pointerover", e => { const b = helpOf(e.target); if (b && !helpPin) helpShow(b); });
+document.addEventListener("pointerout", e => { const b = helpOf(e.target); if (b && !helpPin && !b.contains(e.relatedTarget)) helpPop.hidden = true; });
+document.addEventListener("focusin", e => { const b = helpOf(e.target); if (b && !helpPin) helpShow(b); });
+document.addEventListener("focusout", e => { if (helpOf(e.target) && !helpPin) helpPop.hidden = true; });
+// a click pins it open (touch screens); it never toggles the checkbox or section it sits in
+document.addEventListener("click", e => {
+  const b = helpOf(e.target);
+  if (b) { e.preventDefault(); e.stopPropagation(); if (helpPin === b) helpHide(); else { helpPin = b; helpShow(b); } return; }
+  if (helpPin) helpHide();
+}, true);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !helpPop.hidden) helpHide(); });
+document.querySelector("aside").addEventListener("scroll", helpHide, { passive: true });
+
+// ---------- side panel: drag its edge to resize, tab to hide ----------
+const SIDE_KEY = "a1plotter-side", SIDE_DEF = 360, SIDE_MIN = 280;
+let side = (() => { try { return Object.assign({ w: SIDE_DEF, hidden: false }, JSON.parse(localStorage.getItem(SIDE_KEY) || "{}")); } catch (e) { return { w: SIDE_DEF, hidden: false }; } })();
+const sideMax = () => Math.max(SIDE_MIN, Math.min(720, innerWidth - 56 - Math.max(260, innerWidth * 0.4)));   // the bed keeps at least 40% of the window
+function sideApply() {
+  const w = Math.round(Math.max(SIDE_MIN, Math.min(sideMax(), +side.w || SIDE_DEF)));
+  document.querySelector(".app").style.setProperty("--sideW", side.hidden ? "0px" : w + "px");
+  document.body.classList.toggle("sideHidden", !!side.hidden);
+  const t = $("sideTab"), lab = side.hidden ? "Show the side panel" : "Hide the side panel";
+  t.setAttribute("aria-label", lab); t.dataset.tip = lab; t.dataset.tipPos = "left";
+}
+const sideSave = () => { try { localStorage.setItem(SIDE_KEY, JSON.stringify(side)); } catch (e) {} };
+function sideSet(hidden) { side.hidden = hidden; helpHide(); sideApply(); sideSave(); }
+$("sideTab").onclick = () => sideSet(!side.hidden);
+{
+  const g = $("sideGrip");
+  g.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault(); g.setPointerCapture(e.pointerId); g.classList.add("drag"); document.body.classList.add("sideDrag");
+    const move = ev => { side.w = Math.max(SIDE_MIN, Math.min(sideMax(), innerWidth - ev.clientX)); sideApply(); };
+    const up = () => { g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up);
+      g.classList.remove("drag"); document.body.classList.remove("sideDrag"); side.w = Math.round(side.w); sideSave(); };
+    g.addEventListener("pointermove", move); g.addEventListener("pointerup", up); g.addEventListener("pointercancel", up);
+  });
+  g.addEventListener("dblclick", () => { side.w = SIDE_DEF; sideApply(); sideSave(); });
+}
+addEventListener("resize", sideApply);
+sideApply();
 for (const b of document.querySelectorAll("#fillTiles button")) b.onclick = () => {
   if (!lead()) return;
   $("pattern").value = b.dataset.v; $("pattern").dispatchEvent(new Event("input"));
@@ -2623,7 +2680,7 @@ const dispDlg = $("dispDlg");
 $("dispBtn").onclick = () => { closeMenus(); tipsUI(); dispDlg.showModal(); };
 $("dispClose").onclick = $("dispDone").onclick = () => dispDlg.close();
 dispDlg.addEventListener("click", e => { if (e.target === dispDlg) dispDlg.close(); });
-$("sideBtn").onclick = () => document.body.classList.toggle("sideOpen");
+$("sideBtn").onclick = () => sideSet(!document.body.classList.contains("sideHidden"));
 themeUI(); zoomUI(); simUI(); penUI();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => draw(machine()));
 

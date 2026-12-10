@@ -43,7 +43,7 @@
   * { box-sizing: border-box; }
   body { margin:0; font: 14px/1.4 "Nunito", system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--text); background:var(--bg); }
   .mono { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; }
-  .app { display:grid; grid-template-columns: 56px 1fr 360px; grid-template-rows: 56px 1fr; height:100vh; height:100dvh; }
+  .app { --sideW:360px; position:relative; display:grid; grid-template-columns: 56px 1fr var(--sideW); grid-template-rows: 56px 1fr; height:100vh; height:100dvh; }
 
   /* ---------- top bar ---------- */
   header.top { grid-column: 1 / -1; display:flex; align-items:center; gap:12px; padding:0 14px; background:var(--panel); border-bottom:1px solid var(--line); min-width:0; }
@@ -226,7 +226,7 @@
   .selhead { display:flex; align-items:baseline; gap:8px; min-width:0; }
   .selhead #selName { font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .selhead #selType { font-size:12px; color:var(--mute); white-space:nowrap; }
-  .tabs { display:grid; grid-template-columns:repeat(3, 1fr); padding:3px; background:var(--bg); border:1px solid var(--line); border-radius:11px; }
+  .tabs { display:grid; grid-template-columns:repeat(4, 1fr); padding:3px; background:var(--bg); border:1px solid var(--line); border-radius:11px; }
   .tabs button { height:30px; padding:0; border:none; background:transparent; border-radius:8px; font-size:13px; font-weight:700; color:var(--mute); }
   .tabs button[aria-selected=true] { background:var(--panel2); color:var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
   .pane > details, #posSec { border:none; }
@@ -276,10 +276,7 @@
   /* ---------- narrow screens (iPad portrait, small windows) ---------- */
   @media (max-width: 1180px) { .stats .sz, #docName { display:none; } }
   @media (max-width: 980px) {
-    .app { grid-template-columns: 52px 1fr; }
-    aside { position:fixed; right:0; top:56px; bottom:0; width:min(360px, 92vw); z-index:20; transform:translateX(100%); transition:transform .2s; box-shadow:var(--shadow); }
-    body.sideOpen aside { transform:none; }
-    #sideBtn { display:inline-flex; }
+    .app { grid-template-columns: 52px 1fr var(--sideW); }
     #expMsg { right:14px; }
     .logo small, .stats, #penBtn .sub { display:none; }
     #simRange { width:110px; }
@@ -297,6 +294,22 @@
   #planList li b { font-weight:800; }
   #planList li .sw { display:inline-block; width:11px; height:11px; border-radius:3px; margin-right:6px; vertical-align:-1px; box-shadow:0 0 0 1px var(--line2); }
   #planList li .sub { color:var(--mute); font-size:13px; display:block; }
+  /* ---------- side panel edge: drag to resize, tab to hide ---------- */
+  body.sideHidden aside, body.sideHidden .sidegrip { display:none; }
+  .sidegrip { position:absolute; top:56px; bottom:0; right:calc(var(--sideW) - 4px); width:8px; cursor:col-resize; z-index:15; touch-action:none; }
+  .sidegrip::after { content:""; position:absolute; left:3px; top:0; bottom:0; width:2px; background:transparent; transition:background .12s; }
+  .sidegrip:hover::after, .sidegrip.drag::after { background:var(--accent); }
+  body.sideDrag, body.sideDrag * { cursor:col-resize !important; user-select:none !important; }
+  .sidetab { position:absolute; top:50%; right:var(--sideW); transform:translateY(-50%); width:16px; height:52px; padding:0; z-index:16; border:1px solid var(--line); border-right:none; border-radius:9px 0 0 9px; background:var(--panel); color:var(--mute); display:flex; align-items:center; justify-content:center; }
+  .sidetab:hover { color:var(--accent); }
+  .sidetab svg { width:8px; height:12px; transition:transform .15s; }
+  body.sideHidden .sidetab svg { transform:scaleX(-1); }
+
+  /* ---------- help: short line in the panel, details on the circled ? ---------- */
+  .hint { font-size:12px; color:var(--mute); margin-top:6px; line-height:1.35; }
+  .help { display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; padding:0; margin-left:3px; border:1px solid var(--line2); border-radius:50%; background:transparent; color:var(--mute); font:800 10px/1 "Nunito", sans-serif; vertical-align:-2px; cursor:help; flex-shrink:0; }
+  .help:hover, .help:focus-visible { color:var(--accent); border-color:var(--accent); }
+  .helppop { position:fixed; z-index:70; max-width:290px; background:var(--text); color:var(--bg); font:600 12px/1.45 "Nunito", sans-serif; padding:9px 11px; border-radius:8px; box-shadow:var(--shadow); white-space:pre-line; pointer-events:none; }
 </style>
 </head>
 <body>
@@ -395,16 +408,18 @@
   <div class="divider"></div>
   <div id="emptyPane">
     <div class="drop" id="drop">Drop an SVG, PNG, JPEG or STL anywhere, or click to choose</div>
-    <div class="tip">Paste with Ctrl+V / ⌘V: screenshots, Copy Image from a browser, and SVG code. Files copied in Finder or Explorer don't paste: drop them instead. Add text or a pattern from the tool rail or + Add.</div>
+    <div class="hint">Or paste with Ctrl+V / ⌘V. <button type="button" class="help" aria-label="More info" data-help="Paste with Ctrl+V / ⌘V: screenshots, Copy Image from a browser, and SVG code. Files copied in Finder or Explorer don&#x27;t paste: drop them instead. Add text or a pattern from the tool rail or + Add.">?</button></div>
   </div>
   <div id="selNote" class="selnote" hidden></div>
   <div id="selPanel" hidden>
     <div class="selhead"><span id="selName"></span><span id="selType"></span></div>
     <div class="tabs" role="tablist">
       <button role="tab" data-pane="posSec" aria-selected="true">Position</button>
-      <button role="tab" data-pane="paneDraw" aria-selected="false">Drawing</button>
+      <button role="tab" data-pane="paneDraw" aria-selected="false">Source</button>
+      <button role="tab" data-pane="paneLines" aria-selected="false">Lines</button>
       <button role="tab" data-pane="paneHalo" aria-selected="false">Halo</button>
     </div>
+    <div class="hint" id="grpNote" hidden>Dashed field: the selected items differ. <button type="button" class="help" aria-label="More info" data-help="Several items selected: each setting changes every selected item it fits. A dashed field means they differ there: it shows the top item&#x27;s value, and a change sets them all. Greyed settings belong to one item (text, pattern type, an ink&#x27;s shades); pick that item to change them.">?</button></div>
     <div class="pane" id="posPane">
   <details open id="posSec"><summary>Size and position</summary>
     <div class="row three">
@@ -425,26 +440,26 @@
       <div></div>
     </div>
     <button id="revert" class="revert">Revert to original</button>
-    <div class="tip">Drag on the preview to move; drag a handle to resize (Shift flips Uniform); drag just outside a corner to rotate (Shift snaps to 15°). Arrow keys nudge 0.5 mm (Shift: 5 mm). Rotate, mirror, Fit, Centre and Align sit in the bar above the selection. Revert restores the item's own size, no rotation or mirroring, centred.</div>
+    <div class="hint">Drag to move, handles to resize, just outside a corner to rotate. <button type="button" class="help" aria-label="More info" data-help="Drag on the preview to move; drag a handle to resize (Shift flips Uniform); drag just outside a corner to rotate (Shift snaps to 15°). Arrow keys nudge 0.5 mm (Shift: 5 mm). Rotate, mirror, Fit, Centre and Align sit in the bar above the selection. Revert restores the item&#x27;s own size, no rotation or mirroring, centred.">?</button></div>
   </details></div>
     <div class="pane" id="paneDraw" hidden>
-  <div class="tip" id="grpNote" hidden>Several items selected: each setting changes every selected item it fits. A dashed field means they differ there: it shows the top item's value, and a change sets them all. Greyed settings belong to one item (text, pattern type, an ink's shades); pick that item to change them.</div>
+  
   <details open id="itemPenSec"><summary>Pen</summary>
     <label>Pen for this item<select data-k="pen" id="itemPen"><option value="">Main pen (top bar)</option></select></label>
-    <div class="tip">Each pen and colour gets its own plate in the exported file, lightest first. Items with the same pen and the same colour share a plate. Send each plate with Print plate in Bambu Studio and swap pens between plates; leave the paper where it is.</div>
+    <div class="hint">One plate per pen and colour. <button type="button" class="help" aria-label="More info" data-help="Each pen and colour gets its own plate in the exported file, lightest first. Items with the same pen and the same colour share a plate. Send each plate with Print plate in Bambu Studio and swap pens between plates; leave the paper where it is.">?</button></div>
   </details>
   <details open id="imgSec" data-for="image"><summary>Image</summary>
     <label class="check"><input type="checkbox" id="splitOn"> Split by colour</label>
     <div id="splitRows">
       <label>Tolerance: <b id="splitTolVal">25</b><input type="range" id="splitTol" min="5" max="60" step="1" value="25"></label>
       <button type="button" id="splitAuto" class="revert">Back to the default tolerance (25)</button>
-      <div class="tip">Tolerance: how different two colours must be to stay separate. Lower keeps more colours, higher merges more. Colours of different hues (a green and a black) need a bigger gap to merge. One item per ink. Colours of one hue that differ in lightness (light red, red, dark red) are shades of one ink: one pen, one plate, extra passes for the darker shades. Colours that blend two others along edges join the nearer one. The background colour and light greys and creams start as paper (eye off): turn an eye on to plot that colour. Hide an ink and its area goes to the nearest ink you plot; Leave blank (in its colour swatch) keeps its area as bare paper.</div>
+      <div class="hint">Lower keeps more colours, higher merges more. <button type="button" class="help" aria-label="More info" data-help="Tolerance: how different two colours must be to stay separate. Lower keeps more colours, higher merges more. Colours of different hues (a green and a black) need a bigger gap to merge. One item per ink. Colours of one hue that differ in lightness (light red, red, dark red) are shades of one ink: one pen, one plate, extra passes for the darker shades. Colours that blend two others along edges join the nearer one. The background colour and light greys and creams start as paper (eye off): turn an eye on to plot that colour. Hide an ink and its area goes to the nearest ink you plot; Leave blank (in its colour swatch) keeps its area as bare paper.">?</button></div>
     </div>
     <div id="inkRows">
       <label>Shades<select data-k="shades" id="shades"><option value="1">1 (one pass)</option><option value="2">2</option><option value="3">3</option></select></label>
-      <div class="tip" id="shadesNote"></div>
+      <div class="hint" id="shadesNote"></div>
       <div id="inkCols"></div>
-      <div class="tip">Each shade past the first adds a pass of the same pen over the darker part, crossing the lines already down. Pass edges blend: hatch lines stop at slightly different darkness. Separate makes a colour its own ink (own item, own plate: give it its own pen). The colour swatch in the list has "Shade of…" to join an ink into another.</div>
+      <div class="hint">Darker shades add passes with the same pen. <button type="button" class="help" aria-label="More info" data-help="Each shade past the first adds a pass of the same pen over the darker part, crossing the lines already down. Pass edges blend: hatch lines stop at slightly different darkness. Separate makes a colour its own ink (own item, own plate: give it its own pen). The colour swatch in the list has &quot;Shade of…&quot; to join an ink into another.">?</button></div>
     </div>
     <div id="imgPlain">
     <div class="seg2" id="imgMode" style="margin-top:8px"><button data-v="trace" aria-pressed="true">Trace (lines and fills)</button><button data-v="stipple" aria-pressed="false">Stipple (dots)</button></div>
@@ -452,44 +467,14 @@
     <div id="bgRows">
       <label>Background tolerance <b id="bgTolVal">20%</b><input type="range" data-k="bgTol" id="bgTol" min="1" max="80" step="1" value="20"></label>
       <label class="check"><input type="checkbox" data-k="bgLargest" id="bgLargest" checked> Keep the biggest shape only</label>
-      <div class="tip">For plain backgrounds: the colour around the image's border is removed. Areas of that colour inside the subject stay.</div>
+      <div class="hint">Removes the colour around the border. <button type="button" class="help" aria-label="More info" data-help="For plain backgrounds: the colour around the image&#x27;s border is removed. Areas of that colour inside the subject stay.">?</button></div>
     </div>
     </div>
-  </details>
-  <details open id="inkSec" data-for="svg image:trace"><summary>Ink</summary>
-    <div class="ink">
-      <label id="thrRow">Ink: anything darker than <b id="thrVal">50%</b><input type="range" data-k="thr" id="thr" min="5" max="95" step="1" value="50"></label>
-      <label id="smoothRow">Smooth curves <b id="smoothVal">off</b><input type="range" data-k="smooth" id="smooth" min="0" max="100" step="1" value="0"></label>
-      <label id="speckRow" data-for="image">Ignore specks smaller than <b id="speckVal">6 px</b><input type="range" data-k="speck" id="speck" min="0" max="200" step="1" value="6"></label>
-      <label>Close gaps up to (mm)<input type="number" data-k="closeGap" id="closeGap" step="0.1" min="0" value="0"></label>
-    </div>
-    <div class="tip">Close gaps joins open lines whose ends nearly meet, so they can be filled (with Fill → All closed shapes).</div>
-  </details>
-  <details open id="linesSec" data-for="svg image:trace"><summary>Lines</summary>
-    <div class="seg" id="lineMode" role="radiogroup" aria-label="How to draw lines">
-      <button data-v="centre" aria-pressed="true" title="Pen follows the centre of each line">
-        <svg viewBox="0 0 64 28"><path d="M6 20 C22 2 42 26 58 8" stroke="#d8d5ce" stroke-width="11" fill="none" stroke-linecap="round"/><path d="M6 20 C22 2 42 26 58 8" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
-        <span>Centre</span></button>
-      <button data-v="outline" aria-pressed="false" title="Keep the line's width: draw its edge only">
-        <svg viewBox="0 0 64 28"><path d="M6 20 C22 2 42 26 58 8" stroke="currentColor" stroke-width="12.6" fill="none" stroke-linecap="round"/><path d="M6 20 C22 2 42 26 58 8" stroke="#fff" stroke-width="9.4" fill="none" stroke-linecap="round"/></svg>
-        <span>Outline</span></button>
-      <button data-v="filled" aria-pressed="false" title="Keep the line's width: edge plus fill">
-        <svg viewBox="0 0 64 28"><defs><pattern id="hp" width="2.6" height="2.6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.1" height="2.6" fill="currentColor"/></pattern></defs><path d="M6 20 C22 2 42 26 58 8" stroke="currentColor" stroke-width="12.6" fill="none" stroke-linecap="round"/><path d="M6 20 C22 2 42 26 58 8" stroke="#fff" stroke-width="9.4" fill="none" stroke-linecap="round"/><path d="M6 20 C22 2 42 26 58 8" stroke="url(#hp)" stroke-width="9.4" fill="none" stroke-linecap="round"/></svg>
-        <span>Filled</span></button>
-    </div>
-    <div class="file" id="lineNote"></div>
-    <div id="thinRow">
-      <label for="thin">Single-line shapes: <b id="thinVal">off</b></label>
-      <div class="slnum"><input type="range" data-k="thin" id="thin" min="0" max="10" step="0.1" value="0"><input type="number" id="thinNum" min="0" max="10" step="0.1" value="0" aria-label="Single-line shapes, mm"><span>mm</span></div>
-    </div>
-    <div class="file" id="thinNote"></div>
-    <button type="button" class="revert" id="linesRevert">Revert ink and lines to defaults</button>
-    <div class="tip" id="linesRevertTip">Also resets Remove background.</div>
   </details>
   <details open id="textSec" data-for="text"><summary>Text</summary>
     <label>Text<textarea data-k="txt" id="txt" rows="3">Hello</textarea></label>
     <div class="row">
-      <label>Font<select data-k="font" id="font"></select></label>
+      <label><span>Font <button type="button" class="help" aria-label="More info" data-help="Built-in fonts are single-stroke Hershey fonts: the pen draws each letter once. Outline and Filled give them a width (Weight). Added fonts are saved in this browser; Single line traces their centre line (cleanest on regular or light weights).">?</button></span><select data-k="font" id="font"></select></label>
       <label>Style<select data-k="tstyle" id="tstyle"><option value="single">Single line</option><option value="outline">Outline</option><option value="filled">Filled</option></select></label>
     </div>
     <div class="row">
@@ -503,14 +488,14 @@
     </div>
     <div class="btns"><label class="btn" style="display:inline-flex"><button id="fontAdd" type="button">Add a font (TTF/OTF)…</button></label><button id="fontDel" type="button">Remove this font</button></div>
     <input type="file" id="fontIn" accept=".ttf,.otf,font/ttf,font/otf" hidden>
-    <div class="tip" id="fontTip">Built-in fonts are single-stroke Hershey fonts: the pen draws each letter once. Outline and Filled give them a width (Weight). Added fonts are saved in this browser; Single line traces their centre line (cleanest on regular or light weights).</div>
+    
     <div style="margin-top:10px;font-weight:600;font-size:13px">Handwriting variation</div>
     <div class="row"><label>Baseline <b id="hwBaseVal"></b><input type="range" data-k="hwBase" id="hwBase" min="0" max="100" value="0"></label><label>Spacing <b id="hwSpaceVal"></b><input type="range" data-k="hwSpace" id="hwSpace" min="0" max="100" value="0"></label></div>
     <div class="row"><label>Tilt <b id="hwRotVal"></b><input type="range" data-k="hwRot" id="hwRot" min="0" max="100" value="0"></label><label>Size <b id="hwSizeVal"></b><input type="range" data-k="hwSize" id="hwSize" min="0" max="100" value="0"></label></div>
     <div class="row"><label>Wobble <b id="hwWobbleVal"></b><input type="range" data-k="hwWobble" id="hwWobble" min="0" max="100" value="0"></label><label>Seed<div class="rng"><input type="number" data-k="hwSeed" id="hwSeed" min="1" step="1" value="1"><button id="hwRoll" type="button" title="New variation">↻</button></div></label></div>
     <button type="button" class="revert" id="hwReset">No handwriting variation</button>
-    <button type="button" class="revert" id="textRevert">Revert to defaults</button>
-    <div class="tip">Revert keeps the text you typed.</div>
+    <button type="button" class="revert" id="textRevert" data-tip="Keeps the text you typed" data-tip-pos="above">Revert to defaults</button>
+    
   </details>
   <details open id="stipSec" data-for="image:stipple"><summary>Stipple</summary>
     <div class="row">
@@ -519,8 +504,8 @@
     </div>
     <div class="row" id="sSizeRow"><label>Dot size (mm)<input type="number" data-k="sSize" id="sDotSize" step="0.05" min="0.05" value="0.3"></label><div class="file" id="sPenNote" style="align-self:end"></div></div>
     <div class="row" id="sMinMaxRow"><label>Smallest dot (mm)<input type="number" data-k="sMin" id="sMin" step="0.05" min="0.05" value="0.3"></label><label>Biggest dot (mm)<input type="number" data-k="sMax" id="sMax" step="0.05" min="0.1" value="1.1"></label></div>
-    <label id="sMixRow">Size ↔ Density <b id="sMixVal">50%</b><input type="range" data-k="sMix" id="sMix" min="0" max="100" value="50"></label>
-    <div class="tip" id="sMixTip">Toward Density: small dots, finer grid, light areas left open. Toward Size: coarser grid, dot size carries the tone.</div>
+    <label id="sMixRow"><span>Size ↔ Density <button type="button" class="help" id="sMixTip" aria-label="More info" data-help="Toward Density: small dots, finer grid, light areas left open. Toward Size: coarser grid, dot size carries the tone.">?</button></span><b id="sMixVal">50%</b><input type="range" data-k="sMix" id="sMix" min="0" max="100" value="50"></label>
+    
     <label>Density <b id="sDensVal">100%</b><input type="range" data-k="sDens" id="sDens" min="10" max="100" value="100"></label>
     <div class="row">
       <label>Grid spacing (mm, 0 = auto)<input type="number" data-k="sSpacing" id="sSpacing" step="0.05" min="0" value="0"></label>
@@ -547,10 +532,44 @@
     <div class="row"><label>Perspective <b id="m3perspVal"></b><input type="range" data-k="m3persp" id="m3persp" min="0" max="100" value="15"></label><button type="button" class="revert" id="m3reset" style="align-self:end;margin-top:0">Reset view</button></div>
     <div class="row" id="m3edgeRow"><label>Crease angle (°)<input type="number" data-k="m3crease" id="m3crease" min="1" max="179" value="30"></label><label class="check" style="align-self:end"><input type="checkbox" data-k="m3hidden" id="m3hidden" checked> Hide hidden lines</label></div>
     <div class="row" id="m3contRow"><label>Slices<input type="number" data-k="m3slices" id="m3slices" min="1" max="400" value="30"></label><label>Slice along<select data-k="m3axis" id="m3axis"><option value="z">Height (Z)</option><option value="x">X</option><option value="y">Y</option></select></label></div>
-    <div class="tip">Edges: outline plus sharp creases (faces meeting at more than the crease angle); flat areas stay clean. Contours: slices through the model, like a topographic map. Model coordinates: Z up. Size it with Size and position.</div>
-    <div class="tip">Orbit on the preview: hold Alt (Option on a Mac) and drag the model, or double-click it and drag. Left-right orbits, up-down tilts, Shift snaps to 15°. Esc or a click off the model finishes. Reset view and Revert to defaults also undo resizing, stretching, rotating and mirroring.</div>
+    
+    <div class="hint">Alt-drag (Option on a Mac) the model to orbit. <button type="button" class="help" aria-label="More info" data-help="Edges: outline plus sharp creases (faces meeting at more than the crease angle); flat areas stay clean. Contours: slices through the model, like a topographic map. Model coordinates: Z up. Size it with Size and position.
+
+Orbit on the preview: hold Alt (Option on a Mac) and drag the model, or double-click it and drag. Left-right orbits, up-down tilts, Shift snaps to 15°. Esc or a click off the model finishes. Reset view and Revert to defaults also undo resizing, stretching, rotating and mirroring.">?</button></div>
     <div class="file" id="m3note"></div>
     <button type="button" class="revert" id="m3revert">Revert to defaults</button>
+  </details>
+</div>
+    <div class="pane" id="paneLines" hidden>
+  <details open id="inkSec" data-for="svg image:trace"><summary>Ink</summary>
+    <div class="ink">
+      <label id="thrRow">Ink: anything darker than <b id="thrVal">50%</b><input type="range" data-k="thr" id="thr" min="5" max="95" step="1" value="50"></label>
+      <label id="smoothRow">Smooth curves <b id="smoothVal">off</b><input type="range" data-k="smooth" id="smooth" min="0" max="100" step="1" value="0"></label>
+      <label id="speckRow" data-for="image">Ignore specks smaller than <b id="speckVal">6 px</b><input type="range" data-k="speck" id="speck" min="0" max="200" step="1" value="6"></label>
+      <label><span>Close gaps up to (mm) <button type="button" class="help" aria-label="More info" data-help="Close gaps joins open lines whose ends nearly meet, so they can be filled (with Fill → All closed shapes).">?</button></span><input type="number" data-k="closeGap" id="closeGap" step="0.1" min="0" value="0"></label>
+    </div>
+    
+  </details>
+  <details open id="linesSec" data-for="svg image:trace"><summary>Lines</summary>
+    <div class="seg" id="lineMode" role="radiogroup" aria-label="How to draw lines">
+      <button data-v="centre" aria-pressed="true" title="Pen follows the centre of each line">
+        <svg viewBox="0 0 64 28"><path d="M6 20 C22 2 42 26 58 8" stroke="#d8d5ce" stroke-width="11" fill="none" stroke-linecap="round"/><path d="M6 20 C22 2 42 26 58 8" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+        <span>Centre</span></button>
+      <button data-v="outline" aria-pressed="false" title="Keep the line's width: draw its edge only">
+        <svg viewBox="0 0 64 28"><path d="M6 20 C22 2 42 26 58 8" stroke="currentColor" stroke-width="12.6" fill="none" stroke-linecap="round"/><path d="M6 20 C22 2 42 26 58 8" stroke="#fff" stroke-width="9.4" fill="none" stroke-linecap="round"/></svg>
+        <span>Outline</span></button>
+      <button data-v="filled" aria-pressed="false" title="Keep the line's width: edge plus fill">
+        <svg viewBox="0 0 64 28"><defs><pattern id="hp" width="2.6" height="2.6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.1" height="2.6" fill="currentColor"/></pattern></defs><path d="M6 20 C22 2 42 26 58 8" stroke="currentColor" stroke-width="12.6" fill="none" stroke-linecap="round"/><path d="M6 20 C22 2 42 26 58 8" stroke="#fff" stroke-width="9.4" fill="none" stroke-linecap="round"/><path d="M6 20 C22 2 42 26 58 8" stroke="url(#hp)" stroke-width="9.4" fill="none" stroke-linecap="round"/></svg>
+        <span>Filled</span></button>
+    </div>
+    <div class="file" id="lineNote"></div>
+    <div id="thinRow">
+      <label for="thin">Single-line shapes: <b id="thinVal">off</b></label>
+      <div class="slnum"><input type="range" data-k="thin" id="thin" min="0" max="10" step="0.1" value="0"><input type="number" id="thinNum" min="0" max="10" step="0.1" value="0" aria-label="Single-line shapes, mm"><span>mm</span></div>
+    </div>
+    <div class="file" id="thinNote"></div>
+    <button type="button" class="revert" id="linesRevert">Revert ink and lines to defaults</button>
+    <div class="hint" id="linesRevertTip">Also resets Remove background.</div>
   </details>
   <details open id="fillSec" data-for="svg image:trace text"><summary>Fill</summary>
     <div class="fillTiles" id="fillTiles" role="radiogroup" aria-label="Fill pattern"><button type="button" data-v="none" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="3" y="2" width="26" height="16" rx="2"/></svg>None</button><button type="button" data-v="hatch" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 14L14 2M2 20L22 0M8 20L28 0M14 20L30 4M20 20L30 10"/></svg>Hatch</button><button type="button" data-v="cross" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 14L14 2M2 20L22 0M8 20L28 0M14 20L30 4M2 6L16 20M2 0L22 20M8 0L28 20M14 0L30 16"/></svg>Cross</button><button type="button" data-v="zigzag" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 6l4-4 4 4 4-4 4 4 4-4 4 4 4-4M2 14l4-4 4 4 4-4 4 4 4-4 4 4 4-4"/></svg>Zigzag</button><button type="button" data-v="waves" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 5c3-4 6-4 9 0s6 4 9 0 6-4 9 0M2 14c3-4 6-4 9 0s6 4 9 0 6-4 9 0"/></svg>Waves</button><button type="button" data-v="concentric" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><ellipse cx="16" cy="10" rx="13" ry="8.5"/><ellipse cx="16" cy="10" rx="8.5" ry="5.5"/><ellipse cx="16" cy="10" rx="4" ry="2.5"/></svg>Rings</button><button type="button" data-v="spiral" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M16 10c0-1 1.5-1.5 2.5-.5s.5 3-1.5 3.5-4.5-1-4.5-3.5 3-5 6-4.5 5.5 3.5 5 6.5-4 6-8 5.5-7.5-4-7-8 4.5-7.5 9-7.5 9.5 3 10 7"/></svg>Spiral</button><button type="button" data-v="swirl" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 4c6 0 8 6 14 6s8-6 14-6M2 10c6 0 8 6 14 6s8-4 14-2M2 16c5 0 7 2 12 2"/></svg>Swirl</button><button type="button" data-v="hilbert" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M4 18V12H10V18H16V12M16 12V2H10V8H4V2M16 2H22V8H28V2M28 2V12H22V18H28"/></svg>Hilbert</button><button type="button" data-v="stipple" aria-pressed="false"><svg viewBox="0 0 32 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><g fill="currentColor" stroke="none"><circle cx="5" cy="4" r="1.3"/><circle cx="13" cy="6" r="1.3"/><circle cx="22" cy="3" r="1.3"/><circle cx="28" cy="9" r="1.3"/><circle cx="8" cy="12" r="1.3"/><circle cx="18" cy="11" r="1.3"/><circle cx="4" cy="17" r="1.3"/><circle cx="14" cy="17" r="1.3"/><circle cx="24" cy="16" r="1.3"/></g></svg>Dots</button></div>
@@ -562,10 +581,10 @@
       <label>Density (pen widths)<input type="number" data-k="density" id="density" step="0.1" min="0.5" value="1"></label>
       <label class="angOpt">Angle (°)<input type="number" data-k="angle" id="angle" step="1" value="45"></label>
     </div>
-    <div class="tip fillOpt lineFillOpt" id="spacingTip"></div>
+    <div class="hint fillOpt lineFillOpt" id="spacingTip"></div>
     <div class="row pat pat-cross fillOpt">
       <label>Second angle (+°)<input type="number" data-k="crossDelta" id="crossDelta" step="1" value="90"></label>
-      <label>Passes<select data-k="passes" id="passes"><option value="2">2</option><option value="3">3</option></select></label>
+      <label><span>Passes <button type="button" class="help" aria-label="More info" data-help="Crosshatch with 3 passes over dense spacing puts a lot of ink in one spot; check the paper can take it.">?</button></span><select data-k="passes" id="passes"><option value="2">2</option><option value="3">3</option></select></label>
     </div>
     <div class="row pat pat-zigzag fillOpt"><label>Zig height (pen widths)<input type="number" data-k="zigH" id="zigH" step="0.5" min="1" value="4"></label></div>
     <div class="row three pat pat-waves fillOpt">
@@ -577,44 +596,47 @@
     <div class="row three pat pat-spiral fillOpt">
       <label>Centre X (%)<input type="number" data-k="spCx" id="spCx" step="5" min="-50" max="50" value="0"></label>
       <label>Centre Y (%)<input type="number" data-k="spCy" id="spCy" step="5" min="-50" max="50" value="0"></label>
-      <label>Direction<select data-k="spDir" id="spDir"><option value="cw">Clockwise</option><option value="ccw">Counterclockwise</option></select></label>
+      <label><span>Direction <button type="button" class="help" aria-label="More info" data-help="Spiral on letters and C-shapes breaks into many arcs with a lift each; Concentric suits those better.">?</button></span><select data-k="spDir" id="spDir"><option value="cw">Clockwise</option><option value="ccw">Counterclockwise</option></select></label>
     </div>
     <div class="row pat pat-swirl fillOpt"><label>Swirl size (mm)<input type="number" data-k="swScale" id="swScale" step="1" min="1" value="20"></label><label>Seed<input type="number" data-k="swSeed" id="swSeed" step="1" min="1" value="1"></label></div>
     <div class="row three pat pat-stipple fillOpt">
-      <label>Gap (pen widths)<input type="number" data-k="stDens" id="stDens" step="0.5" min="1" value="3"></label>
+      <label><span>Gap (pen widths) <button type="button" class="help" aria-label="More info" data-help="Stipple: one lift per dot (~0.3–0.6 s each). Watch the time.">?</button></span><input type="number" data-k="stDens" id="stDens" step="0.5" min="1" value="3"></label>
       <label>Dot<select data-k="stDot" id="stDot"><option value="tap">Tap</option><option value="circle">Tiny circle</option></select></label>
       <label>Seed<input type="number" data-k="stSeed" id="stSeed" step="1" min="1" value="1"></label>
     </div>
     <div class="row fillOpt lineFillOpt">
       <label>Inset (pen widths)<input type="number" data-k="insetW" id="insetW" step="0.1" value="0.5"></label>
-      <label class="dirOpt">Direction<select data-k="dir" id="dir"><option value="bf">Back and forth</option><option value="one">One way</option></select></label>
+      <label class="dirOpt"><span>Direction <button type="button" class="help" aria-label="More info" data-help="Direction: if back and forth looks striped, try one way.">?</button></span><select data-k="dir" id="dir"><option value="bf">Back and forth</option><option value="one">One way</option></select></label>
     </div>
     <div class="row fillOpt">
       <label class="check"><input type="checkbox" data-k="outline" id="outline" checked> Outline</label>
-      <label class="check"><input type="checkbox" data-k="connect" id="connect" checked> Connect lines</label>
+      <label class="check"><input type="checkbox" data-k="connect" id="connect" checked> Connect lines <button type="button" class="help" aria-label="More info" data-help="Connect: the joining moves leave marks along the shape&#x27;s edge; keep Outline on to hide them.">?</button></label>
     </div>
     <div class="row fillOpt">
-      <label class="check"><input type="checkbox" data-k="smallFill" id="smallFill" checked> Small shapes always fill</label>
+      <label class="check"><input type="checkbox" data-k="smallFill" id="smallFill" checked> Small shapes always fill <button type="button" class="help" aria-label="More info" data-help="Small shapes always fill: a shape narrower than the spacing still gets one line.">?</button></label>
       <label class="check"><input type="checkbox" data-k="ignoreHoles" id="ignoreHoles"> Ignore holes</label>
     </div>
-    <div class="tip fillOpt">Connect: the joining moves leave marks along the shape's edge; keep Outline on to hide them. Small shapes always fill: a shape narrower than the spacing still gets one line.</div>
-    <div class="tip fillOpt">Direction: if back and forth looks striped, try one way.</div>
-    <div class="tip pat pat-cross fillOpt">Crosshatch with 3 passes over dense spacing puts a lot of ink in one spot; check the paper can take it.</div>
-    <div class="tip pat pat-spiral fillOpt">Spiral on letters and C-shapes breaks into many arcs with a lift each; Concentric suits those better.</div>
-    <div class="tip pat pat-hilbert fillOpt">Hilbert is one unbroken line in a rectangle; curved edges cut it into pieces.</div>
-    <div class="tip pat pat-stipple fillOpt">Stipple: one lift per dot (~0.3–0.6 s each). Watch the time.</div>
+    
+    
+    
+    
+    
+    
+    <div class="hint pat pat-hilbert fillOpt">One unbroken line. <button type="button" class="help" aria-label="More info" data-help="Hilbert is one unbroken line in a rectangle; curved edges cut it into pieces.">?</button></div>
     <button class="revert" id="fillRevert">Revert to defaults</button>
   </details></div>
     <div class="pane" id="paneHalo" hidden>
   <details open id="haloSec" data-for="svg image text gen stl"><summary>Halo</summary>
-    <label class="check"><input type="checkbox" data-k="haloOn" id="haloOn"> <span id="haloOnTxt">Blank a margin around this item</span></label>
+    <label class="check"><input type="checkbox" data-k="haloOn" id="haloOn"> <span id="haloOnTxt">Blank a margin around this item</span> <button type="button" class="help" id="haloTip" aria-label="More info" data-help="Lines of every item below this one are cut away inside the margin, so text stays readable over a busy picture.">?</button></label>
     <div class="row"><label>Margin (mm)<input type="number" data-k="haloW" id="haloW" step="0.5" min="0.1" value="2"></label>
       <label>Shape<select data-k="haloShape" id="haloShape"><option value="follow">Follow the item</option><option value="box">Rounded box</option></select></label></div>
     <label class="check"><input type="checkbox" data-k="haloEdge" id="haloEdge"> Draw the halo's edge</label>
-    <div class="tip" id="haloTip">Lines of every item below this one are cut away inside the margin, so text stays readable over a busy picture.</div>
+    
   </details></div>
   </div>
 </aside>
+<div class="sidegrip" id="sideGrip" aria-hidden="true" title="Drag to resize · double-click for the default width"></div>
+<button class="sidetab" id="sideTab" aria-label="Hide the side panel"><svg viewBox="0 0 8 12" aria-hidden="true"><path d="M2 1.5L6.5 6 2 10.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 </div>
 
 <div class="menu" id="addMenu" hidden>
@@ -3545,7 +3567,7 @@ function selGroup() {
   const L = selItems(), g = L[0].group;
   return g != null && L.every(x => x.group === g) && items.filter(x => x.group === g).length === L.length ? g : null;
 }
-// items the Drawing tab edits: every selected item (list order); lead = the one whose values the form shows (the top one)
+// items the Source and Lines tabs edit: every selected item (list order); lead = the one whose values the form shows (the top one)
 const formItems = () => selItems();
 const lead = () => single() || formItems().at(-1) || null;
 const multi = () => sel.size > 1;
@@ -4871,9 +4893,8 @@ function mixedUI() {
   const many = multi();
   const differs = (L, get) => many && L.length > 1 && L.some(x => JSON.stringify(get(x)) !== JSON.stringify(get(L[0])));
   const mark = (lab, m) => { lab.classList.toggle("mixed", m); if (m) { lab.title = MIXED_TIP; lab.dataset.mx = "1"; } else if (lab.dataset.mx) { lab.removeAttribute("title"); delete lab.dataset.mx; } };
-  for (const e of $("paneDraw").querySelectorAll("[data-k]")) { const lab = e.closest("label"); if (lab) mark(lab, differs(targetsOf(e), x => x.set[e.dataset.k])); }
+  for (const e of document.querySelectorAll("#paneDraw [data-k], #paneLines [data-k]")) { const lab = e.closest("label"); if (lab) mark(lab, differs(targetsOf(e), x => x.set[e.dataset.k])); }
   for (const [id, k] of [["lineMode", "lineMode"], ["imgMode", "imgMode"], ["m3style", "m3style"], ["fillTiles", "pattern"]]) $(id).classList.toggle("mixed", differs(targetsOf($(id)), x => x.set[k]));
-  $("grpNote").hidden = !many;
 }
 function refreshLabels() {
   const L = (id, f) => { const e = $(id + "Val"); if (e) e.textContent = f(+$(id).value); };
@@ -4906,13 +4927,13 @@ function sectionUI0() {
   }
   $("selNote").hidden = !many;
   if (many) $("selNote").textContent = g != null
-    ? `Whole group selected (${L.length} items): move, resize, rotate, mirror and align them together. Drawing and Halo set the whole group.`
-    : `${sel.size} items selected: move, resize, rotate, mirror and align them together. Drawing and Halo set every selected item a setting fits.`;
+    ? `Whole group selected (${L.length} items): move, resize, rotate, mirror and align them together. Source, Lines and Halo set the whole group.`
+    : `${sel.size} items selected: move, resize, rotate, mirror and align them together. Source, Lines and Halo set every selected item a setting fits.`;
   if (!one) $("posSec").querySelectorAll("input,select,button").forEach(e => e.disabled = !any || selItems().some(x => x.locked));
   else { $("posSec").querySelectorAll("input,select,button").forEach(e => e.disabled = one.locked); $("rotDeg").disabled = one.locked; $("unit").disabled = false; }
   if (!it) return;
   $("haloOnTxt").textContent = many ? "Blank a margin around the selection" : "Blank a margin around this item";
-  $("haloTip").textContent = many
+  $("haloTip").dataset.help = many
     ? `The ${sel.size} selected items are joined into one shape and the margin goes around it. Lines of every other item below the top selected item are cut away inside it, other colours of the same image included. This halo belongs to exactly this set of items: select the same items again to change it.`
     : "Lines of every item below this one are cut away inside the margin, so text stays readable over a busy picture.";
   const rep = id => targetsOf($(id)).at(-1) || it;
@@ -5952,12 +5973,70 @@ function panelUI() {
   const L = selItems(), groups = new Set(L.map(x => x.group));
   $("selName").textContent = one ? one.name : groups.size === 1 && L[0].group != null ? groupName(L[0].group, L) : `${L.length} items`;
   $("selType").textContent = one ? typeLabel(one) : groups.size === 1 && L[0].group != null ? `group of ${L.length}` : "selection";
-  const show = it ? activeTab : "posSec";
-  for (const b of document.querySelectorAll(".tabs button")) { b.disabled = b.dataset.pane !== "posSec" && !it; b.setAttribute("aria-selected", String(b.dataset.pane === show)); }
-  $("posPane").hidden = show !== "posSec"; $("paneDraw").hidden = show !== "paneDraw"; $("paneHalo").hidden = show !== "paneHalo";
+  // a tab with no section for this item is greyed; if it was open, the next one that fits shows (the choice is kept for later items)
+  const PANE = { posSec: "posPane", paneDraw: "paneDraw", paneLines: "paneLines", paneHalo: "paneHalo" };
+  const has = p => p === "posSec" || (!!it && [...$(PANE[p]).querySelectorAll(":scope > details")].some(d => !d.hidden));
+  const show = has(activeTab) ? activeTab : has("paneDraw") ? "paneDraw" : "posSec";
+  for (const b of document.querySelectorAll(".tabs button")) { b.disabled = !has(b.dataset.pane); b.setAttribute("aria-selected", String(b.dataset.pane === show)); }
+  for (const p in PANE) $(PANE[p]).hidden = show !== p;
+  $("grpNote").hidden = !multi() || (show !== "paneDraw" && show !== "paneLines");
   if (it) { const f = targetsOf($("fillSec")).at(-1) || it; for (const b of document.querySelectorAll("#fillTiles button")) b.setAttribute("aria-pressed", String(b.dataset.v === f.set.pattern)); }
 }
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => { activeTab = b.dataset.pane; panelUI(); };
+
+// ---------- help: hover (or tap) a circled ? for the details ----------
+const helpPop = document.createElement("div"); helpPop.className = "helppop"; helpPop.hidden = true; helpPop.setAttribute("role", "tooltip"); document.body.appendChild(helpPop);
+let helpPin = null;
+const helpOf = t => t && t.closest ? t.closest(".help") : null;
+function helpShow(b) {
+  helpPop.textContent = b.dataset.help || ""; helpPop.hidden = false;
+  const r = b.getBoundingClientRect(), w = helpPop.offsetWidth, h = helpPop.offsetHeight;
+  const x = Math.max(8, Math.min(r.right + 6, innerWidth - 8) - w);
+  let y = r.bottom + 6; if (y + h > innerHeight - 8) y = Math.max(8, r.top - 6 - h);
+  helpPop.style.left = x + "px"; helpPop.style.top = y + "px";
+}
+function helpHide() { helpPop.hidden = true; helpPin = null; }
+document.addEventListener("pointerover", e => { const b = helpOf(e.target); if (b && !helpPin) helpShow(b); });
+document.addEventListener("pointerout", e => { const b = helpOf(e.target); if (b && !helpPin && !b.contains(e.relatedTarget)) helpPop.hidden = true; });
+document.addEventListener("focusin", e => { const b = helpOf(e.target); if (b && !helpPin) helpShow(b); });
+document.addEventListener("focusout", e => { if (helpOf(e.target) && !helpPin) helpPop.hidden = true; });
+// a click pins it open (touch screens); it never toggles the checkbox or section it sits in
+document.addEventListener("click", e => {
+  const b = helpOf(e.target);
+  if (b) { e.preventDefault(); e.stopPropagation(); if (helpPin === b) helpHide(); else { helpPin = b; helpShow(b); } return; }
+  if (helpPin) helpHide();
+}, true);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !helpPop.hidden) helpHide(); });
+document.querySelector("aside").addEventListener("scroll", helpHide, { passive: true });
+
+// ---------- side panel: drag its edge to resize, tab to hide ----------
+const SIDE_KEY = "a1plotter-side", SIDE_DEF = 360, SIDE_MIN = 280;
+let side = (() => { try { return Object.assign({ w: SIDE_DEF, hidden: false }, JSON.parse(localStorage.getItem(SIDE_KEY) || "{}")); } catch (e) { return { w: SIDE_DEF, hidden: false }; } })();
+const sideMax = () => Math.max(SIDE_MIN, Math.min(720, innerWidth - 56 - Math.max(260, innerWidth * 0.4)));   // the bed keeps at least 40% of the window
+function sideApply() {
+  const w = Math.round(Math.max(SIDE_MIN, Math.min(sideMax(), +side.w || SIDE_DEF)));
+  document.querySelector(".app").style.setProperty("--sideW", side.hidden ? "0px" : w + "px");
+  document.body.classList.toggle("sideHidden", !!side.hidden);
+  const t = $("sideTab"), lab = side.hidden ? "Show the side panel" : "Hide the side panel";
+  t.setAttribute("aria-label", lab); t.dataset.tip = lab; t.dataset.tipPos = "left";
+}
+const sideSave = () => { try { localStorage.setItem(SIDE_KEY, JSON.stringify(side)); } catch (e) {} };
+function sideSet(hidden) { side.hidden = hidden; helpHide(); sideApply(); sideSave(); }
+$("sideTab").onclick = () => sideSet(!side.hidden);
+{
+  const g = $("sideGrip");
+  g.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault(); g.setPointerCapture(e.pointerId); g.classList.add("drag"); document.body.classList.add("sideDrag");
+    const move = ev => { side.w = Math.max(SIDE_MIN, Math.min(sideMax(), innerWidth - ev.clientX)); sideApply(); };
+    const up = () => { g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up);
+      g.classList.remove("drag"); document.body.classList.remove("sideDrag"); side.w = Math.round(side.w); sideSave(); };
+    g.addEventListener("pointermove", move); g.addEventListener("pointerup", up); g.addEventListener("pointercancel", up);
+  });
+  g.addEventListener("dblclick", () => { side.w = SIDE_DEF; sideApply(); sideSave(); });
+}
+addEventListener("resize", sideApply);
+sideApply();
 for (const b of document.querySelectorAll("#fillTiles button")) b.onclick = () => {
   if (!lead()) return;
   $("pattern").value = b.dataset.v; $("pattern").dispatchEvent(new Event("input"));
@@ -6071,7 +6150,7 @@ const dispDlg = $("dispDlg");
 $("dispBtn").onclick = () => { closeMenus(); tipsUI(); dispDlg.showModal(); };
 $("dispClose").onclick = $("dispDone").onclick = () => dispDlg.close();
 dispDlg.addEventListener("click", e => { if (e.target === dispDlg) dispDlg.close(); });
-$("sideBtn").onclick = () => document.body.classList.toggle("sideOpen");
+$("sideBtn").onclick = () => sideSet(!document.body.classList.contains("sideHidden"));
 themeUI(); zoomUI(); simUI(); penUI();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => draw(machine()));
 
