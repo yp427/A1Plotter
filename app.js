@@ -1966,7 +1966,7 @@ function hitHandle(e) {
 }
 const svgCursor = (d, fb) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke-linecap='round' stroke-linejoin='round'><g stroke='#000' stroke-width='4'>${d}</g><g stroke='#fff' stroke-width='1.8'>${d}</g></svg>`)}") 12 12, ${fb}`;
 const ROT_PATH = "M8 7.5L8 4.5L2 10L8 15.5L8 12.5A11.5 11.5 0 0 1 19.5 24L16.5 24L22 30L27.5 24L24.5 24A16.5 16.5 0 0 0 8 7.5Z";
-const rotCursor = deg => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 32 32'><g transform='rotate(${deg} 16 16)'><path d='${ROT_PATH}' fill='#fff' stroke='#fff' stroke-width='3' stroke-linejoin='round'/><path d='${ROT_PATH}' fill='#000'/></g></svg>`)}") 16 16, alias`;
+const rotCursor = deg => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 32 32'><g transform='rotate(${deg} 16 16)'><path d='${ROT_PATH}' fill='#fff' stroke='#fff' stroke-width='3' stroke-linejoin='round'/><path d='${ROT_PATH}' fill='#000'/></g></svg>`)}") 8 8, alias`;
 const ROT_CURSOR = { ne: rotCursor(0), se: rotCursor(90), sw: rotCursor(180), nw: rotCursor(270) };
 let rotCorner = "ne";
 const CURSOR = { move: "move", nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize",
