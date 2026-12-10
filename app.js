@@ -880,8 +880,9 @@ function drawOriginal(g, T, k, lw, live) {
 function origUI() {
   const on = origOn();
   for (const b of document.querySelectorAll("#viewSeg button")) b.setAttribute("aria-pressed", String((b.dataset.v === "orig") === on));
-  document.querySelector(".simbar").classList.toggle("orig", on);
 }
+// the simulation draws plot lines: using it switches back to Plot
+function toPlot() { origView = origHold = false; origUI(); }
 function setOrig(v, hold) {
   if (hold) origHold = v; else origView = v;
   if (origOn() && sim.t < 1) { simStop(); sim.t = 1; simUI(); }
@@ -1072,7 +1073,8 @@ function simUI() {
 }
 function simStop() { sim.playing = false; cancelAnimationFrame(sim.raf); simUI(); }
 function simPlay() {
-  if (!result.strokes.length || origOn()) return;
+  if (!result.strokes.length) return;
+  if (origOn()) toPlot();
   if (sim.playing) return simStop();
   if (sim.t >= 1) sim.t = 0;
   sim.playing = true;
@@ -1089,7 +1091,7 @@ function simPlay() {
 }
 $("simPlay").onclick = simPlay;
 for (const b of document.querySelectorAll("#viewSeg button")) b.onclick = () => setOrig(b.dataset.v === "orig", false);
-$("simRange").addEventListener("input", () => { if (sim.playing) { sim.playing = false; cancelAnimationFrame(sim.raf); } sim.t = +$("simRange").value / 1000; simUI(); draw(machine()); });
+$("simRange").addEventListener("input", () => { if (origOn()) toPlot(); if (sim.playing) { sim.playing = false; cancelAnimationFrame(sim.raf); } sim.t = +$("simRange").value / 1000; simUI(); draw(machine()); });
 $("trueW").addEventListener("input", () => draw(machine()));
 
 const HANDLES = { nw: [0, 1], n: [.5, 1], ne: [1, 1], e: [1, .5], se: [1, 0], s: [.5, 0], sw: [0, 0], w: [0, .5] };
@@ -2467,8 +2469,51 @@ $("sideBtn").onclick = () => document.body.classList.toggle("sideOpen");
 themeUI(); zoomUI(); simUI(); penUI();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => draw(machine()));
 
+// ---------- the bar above the bed: drag by its grip anywhere over the bed area; dropped near the top centre it docks ----------
+const BAR_KEY = "a1plotter-simbar", SNAP = 30, DOCK_TOP = 12;
+let barPos = null;      // null = docked; {x, y} = top-left in px inside the stage
+function barDock() { const st = $("simBar").parentElement, b = $("simBar"); return { x: (st.clientWidth - b.offsetWidth) / 2, y: DOCK_TOP }; }
+function barClamp(p) {
+  const st = $("simBar").parentElement, b = $("simBar");
+  return { x: Math.max(4, Math.min(st.clientWidth - b.offsetWidth - 4, p.x)), y: Math.max(4, Math.min(st.clientHeight - b.offsetHeight - 4, p.y)) };
+}
+function barApply() {
+  const b = $("simBar");
+  if (!barPos) { b.classList.remove("floating"); b.style.left = b.style.top = ""; return; }
+  barPos = barClamp(barPos);
+  b.classList.add("floating"); b.style.left = barPos.x + "px"; b.style.top = barPos.y + "px";
+}
+function barSave() { try { barPos ? localStorage.setItem(BAR_KEY, JSON.stringify(barPos)) : localStorage.removeItem(BAR_KEY); } catch (e) {} }
+try { const v = JSON.parse(localStorage.getItem(BAR_KEY) || "null"); if (v && isFinite(v.x) && isFinite(v.y)) barPos = v; } catch (e) {}
+{
+  const grip = $("simGrip"), bar = $("simBar"), dock = $("simDock");
+  let bd = null;
+  grip.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault(); grip.setPointerCapture(e.pointerId);
+    const st = bar.parentElement.getBoundingClientRect(), r = bar.getBoundingClientRect();
+    bd = { dx: e.clientX - r.left, dy: e.clientY - r.top, st };
+    const D = barDock(); dock.style.left = D.x + "px"; dock.style.width = bar.offsetWidth + "px"; dock.style.height = bar.offsetHeight + "px";
+    dock.hidden = false; bar.classList.add("dragging");
+    barPos = { x: r.left - st.left, y: r.top - st.top }; barApply();
+  });
+  grip.addEventListener("pointermove", e => {
+    if (!bd) return;
+    barPos = barClamp({ x: e.clientX - bd.st.left - bd.dx, y: e.clientY - bd.st.top - bd.dy }); barApply();
+    const D = barDock(); dock.classList.toggle("near", Math.hypot(barPos.x - D.x, barPos.y - D.y) <= SNAP);
+  });
+  const end = () => {
+    if (!bd) return; bd = null;
+    const D = barDock(); if (barPos && Math.hypot(barPos.x - D.x, barPos.y - D.y) <= SNAP) barPos = null;
+    dock.hidden = true; dock.classList.remove("near"); bar.classList.remove("dragging"); barApply(); barSave();
+  };
+  grip.addEventListener("pointerup", end); grip.addEventListener("pointercancel", end);
+  grip.addEventListener("dblclick", () => { barPos = null; barApply(); barSave(); });
+}
+barApply();
+
 // ---------- start ----------
-const stageRO = new ResizeObserver(() => draw(machine()));
+const stageRO = new ResizeObserver(() => { barApply(); draw(machine()); });
 stageRO.observe(document.querySelector(".stage"));
 TextEngine.loadSaved().then(n => { if (n.length) { for (const it of items) if (it.type === "text") it._c.text = null; const s1 = single(); if (s1 && s1.type === "text") fillFonts(s1.set.font); update(false); } });
 selChanged();

@@ -156,7 +156,14 @@
   .viewseg { display:flex; gap:2px; padding:2px; border-radius:9px; background:var(--soft); }
   .viewseg button { border:none; background:transparent; color:var(--mute); font-weight:700; font-size:12px; padding:6px 10px; border-radius:7px; min-height:0; }
   .viewseg button[aria-pressed=true] { background:var(--panel); color:var(--accent); box-shadow:0 0 0 1px var(--line); }
-  .simbar.orig #simPlay, .simbar.orig #simRange, .simbar.orig #simTime { display:none; }
+  .simbar.floating { transform:none; }
+  .simbar.dragging { box-shadow:0 10px 28px rgba(0,0,0,.35); opacity:.96; }
+  .simgrip { width:16px; align-self:stretch; display:flex; align-items:center; justify-content:center; color:var(--mute); cursor:grab; touch-action:none; margin-right:-6px; border-radius:6px; }
+  .simgrip:hover { color:var(--text); background:var(--panel2); }
+  .simbar.dragging .simgrip { cursor:grabbing; }
+  .simgrip svg { width:8px; height:14px; }
+  .simdock { position:absolute; top:12px; border:1.5px dashed var(--line2); border-radius:12px; pointer-events:none; z-index:4; transition:border-color .12s, background .12s; }
+  .simdock.near { border-color:var(--accent); background:var(--soft); }
   .bottombar { position:absolute; left:12px; right:12px; bottom:10px; display:flex; align-items:center; gap:10px; font: 11px "JetBrains Mono", monospace; color:var(--mute); pointer-events:none; z-index:4; }
   .bottombar > * { pointer-events:auto; }
   .pill { padding:4px 8px; border:1px solid var(--line); border-radius:6px; background:var(--panel); }
@@ -329,7 +336,9 @@
 
 <main class="stage">
   <canvas id="cv"></canvas>
-  <div class="simbar">
+  <div class="simdock" id="simDock" hidden></div>
+  <div class="simbar" id="simBar">
+    <div class="simgrip" id="simGrip" aria-label="Move this bar" data-tip="Drag to move · double-click to dock" data-tip-pos="below"><svg viewBox="0 0 8 14" aria-hidden="true" fill="currentColor"><circle cx="2" cy="2" r="1.2"/><circle cx="6" cy="2" r="1.2"/><circle cx="2" cy="7" r="1.2"/><circle cx="6" cy="7" r="1.2"/><circle cx="2" cy="12" r="1.2"/><circle cx="6" cy="12" r="1.2"/></svg></div>
     <div class="viewseg" id="viewSeg" role="group" aria-label="Preview">
       <button data-v="plot" aria-pressed="true" data-tip="Plot: the lines the pen will draw" data-tip-pos="below">Plot</button>
       <button data-v="orig" aria-pressed="false" data-tip="Original: imported files as they are (hold O)" data-tip-pos="below">Original</button>
@@ -4297,8 +4306,9 @@ function drawOriginal(g, T, k, lw, live) {
 function origUI() {
   const on = origOn();
   for (const b of document.querySelectorAll("#viewSeg button")) b.setAttribute("aria-pressed", String((b.dataset.v === "orig") === on));
-  document.querySelector(".simbar").classList.toggle("orig", on);
 }
+// the simulation draws plot lines: using it switches back to Plot
+function toPlot() { origView = origHold = false; origUI(); }
 function setOrig(v, hold) {
   if (hold) origHold = v; else origView = v;
   if (origOn() && sim.t < 1) { simStop(); sim.t = 1; simUI(); }
@@ -4489,7 +4499,8 @@ function simUI() {
 }
 function simStop() { sim.playing = false; cancelAnimationFrame(sim.raf); simUI(); }
 function simPlay() {
-  if (!result.strokes.length || origOn()) return;
+  if (!result.strokes.length) return;
+  if (origOn()) toPlot();
   if (sim.playing) return simStop();
   if (sim.t >= 1) sim.t = 0;
   sim.playing = true;
@@ -4506,7 +4517,7 @@ function simPlay() {
 }
 $("simPlay").onclick = simPlay;
 for (const b of document.querySelectorAll("#viewSeg button")) b.onclick = () => setOrig(b.dataset.v === "orig", false);
-$("simRange").addEventListener("input", () => { if (sim.playing) { sim.playing = false; cancelAnimationFrame(sim.raf); } sim.t = +$("simRange").value / 1000; simUI(); draw(machine()); });
+$("simRange").addEventListener("input", () => { if (origOn()) toPlot(); if (sim.playing) { sim.playing = false; cancelAnimationFrame(sim.raf); } sim.t = +$("simRange").value / 1000; simUI(); draw(machine()); });
 $("trueW").addEventListener("input", () => draw(machine()));
 
 const HANDLES = { nw: [0, 1], n: [.5, 1], ne: [1, 1], e: [1, .5], se: [1, 0], s: [.5, 0], sw: [0, 0], w: [0, .5] };
@@ -5884,8 +5895,51 @@ $("sideBtn").onclick = () => document.body.classList.toggle("sideOpen");
 themeUI(); zoomUI(); simUI(); penUI();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => draw(machine()));
 
+// ---------- the bar above the bed: drag by its grip anywhere over the bed area; dropped near the top centre it docks ----------
+const BAR_KEY = "a1plotter-simbar", SNAP = 30, DOCK_TOP = 12;
+let barPos = null;      // null = docked; {x, y} = top-left in px inside the stage
+function barDock() { const st = $("simBar").parentElement, b = $("simBar"); return { x: (st.clientWidth - b.offsetWidth) / 2, y: DOCK_TOP }; }
+function barClamp(p) {
+  const st = $("simBar").parentElement, b = $("simBar");
+  return { x: Math.max(4, Math.min(st.clientWidth - b.offsetWidth - 4, p.x)), y: Math.max(4, Math.min(st.clientHeight - b.offsetHeight - 4, p.y)) };
+}
+function barApply() {
+  const b = $("simBar");
+  if (!barPos) { b.classList.remove("floating"); b.style.left = b.style.top = ""; return; }
+  barPos = barClamp(barPos);
+  b.classList.add("floating"); b.style.left = barPos.x + "px"; b.style.top = barPos.y + "px";
+}
+function barSave() { try { barPos ? localStorage.setItem(BAR_KEY, JSON.stringify(barPos)) : localStorage.removeItem(BAR_KEY); } catch (e) {} }
+try { const v = JSON.parse(localStorage.getItem(BAR_KEY) || "null"); if (v && isFinite(v.x) && isFinite(v.y)) barPos = v; } catch (e) {}
+{
+  const grip = $("simGrip"), bar = $("simBar"), dock = $("simDock");
+  let bd = null;
+  grip.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault(); grip.setPointerCapture(e.pointerId);
+    const st = bar.parentElement.getBoundingClientRect(), r = bar.getBoundingClientRect();
+    bd = { dx: e.clientX - r.left, dy: e.clientY - r.top, st };
+    const D = barDock(); dock.style.left = D.x + "px"; dock.style.width = bar.offsetWidth + "px"; dock.style.height = bar.offsetHeight + "px";
+    dock.hidden = false; bar.classList.add("dragging");
+    barPos = { x: r.left - st.left, y: r.top - st.top }; barApply();
+  });
+  grip.addEventListener("pointermove", e => {
+    if (!bd) return;
+    barPos = barClamp({ x: e.clientX - bd.st.left - bd.dx, y: e.clientY - bd.st.top - bd.dy }); barApply();
+    const D = barDock(); dock.classList.toggle("near", Math.hypot(barPos.x - D.x, barPos.y - D.y) <= SNAP);
+  });
+  const end = () => {
+    if (!bd) return; bd = null;
+    const D = barDock(); if (barPos && Math.hypot(barPos.x - D.x, barPos.y - D.y) <= SNAP) barPos = null;
+    dock.hidden = true; dock.classList.remove("near"); bar.classList.remove("dragging"); barApply(); barSave();
+  };
+  grip.addEventListener("pointerup", end); grip.addEventListener("pointercancel", end);
+  grip.addEventListener("dblclick", () => { barPos = null; barApply(); barSave(); });
+}
+barApply();
+
 // ---------- start ----------
-const stageRO = new ResizeObserver(() => draw(machine()));
+const stageRO = new ResizeObserver(() => { barApply(); draw(machine()); });
 stageRO.observe(document.querySelector(".stage"));
 TextEngine.loadSaved().then(n => { if (n.length) { for (const it of items) if (it.type === "text") it._c.text = null; const s1 = single(); if (s1 && s1.type === "text") fillFonts(s1.set.font); update(false); } });
 selChanged();
