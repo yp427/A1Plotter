@@ -1411,7 +1411,7 @@ function stlReset(keys) {
   stlChange(it, () => { for (const k of keys) it.set[k] = FORM_DEF[k]; const v = it.view; v.sx = v.sy = it.mmPerUnit; v.rot = 0; v.mx = v.my = 1; }, false);
   loadForm(); sectionUI(); update(true);
 }
-$("m3reset").onclick = () => stlReset(["m3yaw", "m3pitch", "m3persp"]);
+$("m3reset").onclick = () => stlReset(["m3yaw", "m3pitch", "m3persp", "m3crease"]);
 $("m3revert").onclick = () => stlReset(Object.keys(FORM_DEF).filter(k => k.startsWith("m3")));
 for (const b of document.querySelectorAll("#m3views button")) b.onclick = () => {
   const it = single(); if (!it || it.type !== "stl") return;
