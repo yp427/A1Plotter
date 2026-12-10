@@ -121,6 +121,10 @@
   .revert:hover:not(:disabled) { border-color:var(--warn); color:var(--warn); background:var(--warnSoft); }
   .rng { display:grid; grid-template-columns:1fr 58px; gap:6px; align-items:center; }
   .selnote { font-size:12px; color:var(--mute); padding:10px 14px; }
+  #grpNote { margin:0 0 4px; }
+  label.mixed input:not([type=checkbox]):not([type=range]), label.mixed select { border-style:dashed !important; border-color:var(--accent2) !important; }
+  .seg.mixed, .fillTiles.mixed { outline:1.5px dashed var(--accent2); outline-offset:4px; border-radius:8px; }
+  label.mixed input[type=checkbox], label.mixed input[type=range] { outline:1.5px dashed var(--accent2); outline-offset:2px; }
 
   /* ---------- tooltips ---------- */
   [data-tip] { position:relative; }
@@ -422,6 +426,7 @@
     <div class="tip">Drag on the preview to move; drag a handle to resize (Shift flips Uniform); drag just outside a corner to rotate (Shift snaps to 15°). Arrow keys nudge 0.5 mm (Shift: 5 mm). Rotate, mirror, Fit, Centre and Align sit in the bar above the selection. Revert restores the item's own size, no rotation or mirroring, centred.</div>
   </details></div>
     <div class="pane" id="paneDraw" hidden>
+  <div class="tip" id="grpNote" hidden>These settings apply to every item in the group. A dashed field means the items differ there: it shows the top item's value, and a change sets them all. Colour split, text and pattern settings stay with each item.</div>
   <details open id="itemPenSec"><summary>Pen</summary>
     <label>Pen for this item<select data-k="pen" id="itemPen"><option value="">Main pen (top bar)</option></select></label>
     <div class="tip">Each pen and colour gets its own plate in the exported file, lightest first. Items with the same pen and the same colour share a plate. Send each plate with Print plate in Bambu Studio and swap pens between plates; leave the paper where it is.</div>
@@ -601,11 +606,11 @@
   </details></div>
     <div class="pane" id="paneHalo" hidden>
   <details open id="haloSec" data-for="svg image text gen stl"><summary>Halo</summary>
-    <label class="check"><input type="checkbox" data-k="haloOn" id="haloOn"> Blank a margin around this item</label>
+    <label class="check"><input type="checkbox" data-k="haloOn" id="haloOn"> <span id="haloOnTxt">Blank a margin around this item</span></label>
     <div class="row"><label>Margin (mm)<input type="number" data-k="haloW" id="haloW" step="0.5" min="0.1" value="2"></label>
       <label>Shape<select data-k="haloShape" id="haloShape"><option value="follow">Follow the item</option><option value="box">Rounded box</option></select></label></div>
     <label class="check"><input type="checkbox" data-k="haloEdge" id="haloEdge"> Draw the halo's edge</label>
-    <div class="tip">Lines of every item below this one are cut away inside the margin, so text stays readable over a busy picture.</div>
+    <div class="tip" id="haloTip">Lines of every item below this one are cut away inside the margin, so text stays readable over a busy picture.</div>
   </details></div>
   </div>
 </aside>

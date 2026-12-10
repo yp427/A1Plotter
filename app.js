@@ -78,6 +78,16 @@ function newItem(type, name, src = {}, extra = {}) {
 const byId = id => items.find(i => i.id === id);
 const selItems = () => items.filter(i => sel.has(i.id));
 const single = () => sel.size === 1 ? byId([...sel][0]) : null;
+// exactly one whole group selected (2+ members): its id, else null
+function selGroup() {
+  if (sel.size < 2) return null;
+  const L = selItems(), g = L[0].group;
+  return g != null && L.every(x => x.group === g) && items.filter(x => x.group === g).length === L.length ? g : null;
+}
+// items the Drawing tab edits: the single item, or every member of the selected group
+const formItems = () => { const it = single(); if (it) return [it]; const g = selGroup(); return g != null ? items.filter(x => x.group === g) : []; };
+// the item whose values the form shows: the single item, or the group's top member
+const lead = () => single() || formItems().at(-1) || null;
 const effMode = it => it.type === "image" && it.set.imgMode === "stipple" && !it.src.split ? "image:stipple" : it.type === "image" ? "image:trace" : it.type;
 
 // ---------- geometry per item: base shapes (centred on 0,0, y up, item units) ----------
@@ -474,8 +484,10 @@ function stippleStrokes(it, P) {
 }
 
 // ---------- halo: blank the lines of items below inside a margin around this item ----------
-function haloOf(it, strokes, P) {
-  const s = it.set, W = Math.max(0.1, s.haloW), key = [W, s.haloShape, s.haloEdge, P.penW, strokes.length, strokes[0] && strokes[0].pts[0].x, strokes.at(-1) && strokes.at(-1).pts.at(-1).y].join("|");
+// holder: the item (or a group's cache holder) the result is cached on; s: its halo settings
+function haloOf(it, strokes, P, s = it.set) {
+  let sum = 0, n = 0; for (const st of strokes) for (const p of st.pts) { sum += p.x * 1.618 + p.y; n++; }   // fingerprint of the ink
+  const W = Math.max(0.1, s.haloW), key = [W, s.haloShape, s.haloEdge, P.penW, strokes.length, n, sum.toFixed(4)].join("|");
   return cached(it, "halo", key, () => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const st of strokes) for (const p of st.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
@@ -662,9 +674,21 @@ function compute() {
       if (!it.set.maskDraw) { per[i].strokes = []; per[i].edge = null; per[i].ghost = m.edge; }
       if (m.winEdge.length) per[i].edge = [...(per[i].edge || []), ...m.winEdge];
     }
+    const g = it.group, gBottom = g != null && per.findIndex(p => p.it.group === g) === i;
+    // group halo: one margin around all the members' ink, applied once the loop reaches the group's bottom member
+    const gh = g != null ? groupHalos.get(g) : null;
+    if (gh && gh.haloOn && gBottom) {
+      const all = per.filter(p => p.it.group === g).flatMap(p => p.strokes);
+      if (all.length) {
+        if (!groupHaloHold.has(g)) groupHaloHold.set(g, { _c: {} });
+        let h = null;
+        try { h = haloOf(groupHaloHold.get(g), all, penFor(it), gh); } catch (e) { console.error(e); }
+        if (h) { for (let j = 0; j < i; j++) if (per[j].it.group !== g) per[j].strokes = clipOut(per[j].strokes, h); per[i].edge = [...(per[i].edge || []), ...h.edge]; }
+      }
+    }
     // group mask: the whole group's shape, applied once the loop reaches the group's bottom member
-    const g = it.group, gs = g != null ? groupMasks.get(g) : null;
-    if (gs && gs.maskOn && per.findIndex(p => p.it.group === g) === i) {
+    const gs = g != null ? groupMasks.get(g) : null;
+    if (gs && gs.maskOn && gBottom) {
       const mem = per.map((p, k) => ({ p, k })).filter(o => o.p.it.group === g && o.p.own.length);
       let m = null;
       if (!groupMaskHold.has(g)) groupMaskHold.set(g, { _c: {} });
@@ -1166,9 +1190,13 @@ function renderList() {
 const groupNames = new Map();
 // group-level masks (settings like an item's mask*), their cache holders and notes; collapsed groups in the list
 const groupMasks = new Map(), groupMaskHold = new Map(), groupMaskNote = new Map(), collapsed = new Set();
+// group-level halos: one margin around all the members' ink, cutting only the items below the group
+const groupHalos = new Map(), groupHaloHold = new Map();
+const HALO_KEYS = () => Object.keys(FORM_DEF).filter(k => k.startsWith("halo"));
+const groupHaloSet = g => { if (!groupHalos.has(g)) groupHalos.set(g, Object.fromEntries(HALO_KEYS().map(k => [k, FORM_DEF[k]]))); return groupHalos.get(g); };
 const MASK_KEYS = () => Object.keys(FORM_DEF).filter(k => k.startsWith("mask"));
 const groupMaskSet = g => { if (!groupMasks.has(g)) groupMasks.set(g, Object.fromEntries(MASK_KEYS().map(k => [k, FORM_DEF[k]]))); return groupMasks.get(g); };
-function pruneGroups() { const live = new Set(items.map(i => i.group)); for (const g of [...groupMasks.keys()]) if (!live.has(g)) groupMasks.delete(g); }
+function pruneGroups() { const live = new Set(items.map(i => i.group)); for (const M of [groupMasks, groupHalos]) for (const g of [...M.keys()]) if (!live.has(g)) M.delete(g); }
 function groupName(g, mem) { return groupNames.get(g) || `Group (${mem.length})`; }
 function mkRow(o) {
   const row = document.createElement("div");
@@ -1323,15 +1351,31 @@ function setColour(it, h) {
 // ---------- selection and settings panels ----------
 function selChanged() { if (orbitId != null && !(sel.size === 1 && sel.has(orbitId))) orbitId = null; closePicker(); renderList(); loadForm(); sectionUI(); syncPosFields(); notesUI(); draw(machine()); }
 function loadForm() {
-  const it = single();
+  const it = lead();
   if (!it) return;
+  const g = single() ? null : selGroup();
   for (const e of KEYED) { if (e.dataset.k === "gType") continue; writeEl(e, it.set[e.dataset.k]); }
+  // a whole group: its own halo settings; fields where the colours differ are marked
+  if (g != null) { const hs = groupHaloSet(g); for (const e of $("haloSec").querySelectorAll("[data-k]")) writeEl(e, hs[e.dataset.k]); }
+  mixedUI(g != null ? formItems() : null);
   $("thinNum").value = it.set.thin;
   for (const [grp, k] of [["lineMode", "lineMode"], ["imgMode", "imgMode"], ["m3style", "m3style"]])
     for (const b of document.querySelectorAll(`#${grp} button`)) b.setAttribute("aria-pressed", b.dataset.v === it.set[k] ? "true" : "false");
   if (it.type === "text") fillFonts(it.set.font);
   if (it.type === "gen") { $("gType").value = it.set.gType; renderGenParams(it); }
   refreshLabels();
+}
+// group editing: dashed fields = the colours differ (the field shows the top colour's value; a change sets them all)
+const MIXED_TIP = "The colours in this group differ here. Shown: the top colour's value. A change sets every colour.";
+function mixedUI(L) {
+  const differs = k => L && L.some(x => JSON.stringify(x.set[k]) !== JSON.stringify(L[0].set[k]));
+  for (const e of $("paneDraw").querySelectorAll("[data-k]")) {
+    const lab = e.closest("label"); if (!lab) continue;
+    const m = differs(e.dataset.k); lab.classList.toggle("mixed", m);
+    if (m) { lab.title = MIXED_TIP; lab.dataset.mx = "1"; } else if (lab.dataset.mx) { lab.removeAttribute("title"); delete lab.dataset.mx; }
+  }
+  for (const [id, k] of [["lineMode", "lineMode"], ["fillTiles", "pattern"]]) $(id).classList.toggle("mixed", differs(k));
+  $("grpNote").hidden = !L;
 }
 function refreshLabels() {
   const L = (id, f) => { const e = $(id + "Val"); if (e) e.textContent = f(+$(id).value); };
@@ -1344,21 +1388,29 @@ function refreshLabels() {
 }
 // show the sections that fit the selected item
 function sectionUI() { sectionUI0(); panelUI(); }
+// sections that hold one item's own content or source (text, pattern, 3D model, colour split): single item only
+const OWN_SECS = ["imgSec", "textSec", "genSec", "stlSec"];
 function sectionUI0() {
-  const it = single(), one = !!it, any = sel.size > 0;
-  const mode = it ? effMode(it) : "";
+  const one = single(), any = sel.size > 0, L = formItems(), it = lead(), grp = !one && it != null;
+  const fitsAll = sec => L.length && L.every(x => sec.dataset.for.split(" ").some(f => f === effMode(x) || f === x.type));
   $("posSec").hidden = !any;
   for (const sec of document.querySelectorAll("aside [data-for]")) {
     if (sec.closest("#fillSec") && sec.id !== "fillSec") continue;
-    const fits = sec.dataset.for.split(" ").some(f => f === mode || f === (it && it.type));
-    if (sec.tagName === "DETAILS") sec.hidden = !one || !fits;
+    if (sec.closest("#paneHalo")) { sec.hidden = !it; continue; }
+    const fits = fitsAll(sec);
+    if (sec.tagName === "DETAILS") sec.hidden = !it || !fits || (grp && OWN_SECS.includes(sec.id));
     else sec.hidden = !fits;
   }
   $("selNote").hidden = !(sel.size > 1);
-  if (sel.size > 1) $("selNote").textContent = `${sel.size} items selected: move, resize, rotate, mirror and align them together. Pick one item in the list to change its own settings.`;
-  if (!it) { $("posSec").querySelectorAll("input,select,button").forEach(e => e.disabled = !any || selItems().some(x => x.locked)); return; }
-  $("posSec").querySelectorAll("input,select,button").forEach(e => e.disabled = it.locked);
-  $("rotDeg").disabled = it.locked; $("unit").disabled = false;
+  if (sel.size > 1) $("selNote").textContent = grp
+    ? `Whole group selected (${L.length} items): move, resize, rotate, mirror and align them together. Drawing and Halo set the whole group.`
+    : `${sel.size} items selected: move, resize, rotate, mirror and align them together. Pick one item, or one whole group, to change its settings.`;
+  if (!one) $("posSec").querySelectorAll("input,select,button").forEach(e => e.disabled = !any || selItems().some(x => x.locked));
+  else { $("posSec").querySelectorAll("input,select,button").forEach(e => e.disabled = one.locked); $("rotDeg").disabled = one.locked; $("unit").disabled = false; }
+  if (!it) return;
+  $("haloOnTxt").textContent = grp ? "Blank a margin around this group" : "Blank a margin around this item";
+  $("haloTip").textContent = grp ? "Lines of every item below the group are cut away inside the margin, so the group stays readable over a busy picture. The group's own colours are not cut."
+    : "Lines of every item below this one are cut away inside the margin, so text stays readable over a busy picture.";
   const s = it.set;
   // fill
   if (!$("fillSec").hidden) {
@@ -1421,7 +1473,7 @@ function notesUI() {
   if (it && it._warn) w.unshift("⚠ " + it._warn);
   if (it && it.src.warnings) w.push(...it.src.warnings.map(x => "⚠ " + x));
   $("warns").innerHTML = w.join("<br>");
-  if (!it) return;
+  if (!it) { for (const id of ["lineNote", "thinNote", "sNote", "m3note", "origSize"]) $(id).textContent = ""; return; }
   $("lineNote").textContent = it._lineNote || ""; $("thinNote").textContent = it._thinNote || "";
   $("sNote").textContent = effMode(it) === "image:stipple" ? it._info || "" : "";
   $("m3note").textContent = it.type === "stl" ? it._info || "" : "";
@@ -1451,9 +1503,16 @@ for (const e of KEYED) {
       if (e.dataset.k === "maskOn" || e.dataset.k === "maskDraw") renderList();
       maskPopUI(); update(false); return;
     }
-    const it = single(); if (!it) return;
+    const it = single(), L = formItems(); if (!L.length) return;
     let v = readEl(e);
     if (e.type === "number" && !isFinite(v)) return;
+    if (!it) {   // a whole group: halo settings belong to the group; drawing settings go to every member
+      const g = selGroup();
+      if (e.closest("#paneHalo")) groupHaloSet(g)[e.dataset.k] = v;
+      else for (const x of L) x.set[e.dataset.k] = v;
+      if (e.id === "thin") $("thinNum").value = v;
+      mixedUI(L); refreshLabels(); update(true); return;
+    }
     if (it.type === "stl" && e.dataset.k.startsWith("m3")) {   // 3D settings: model turns in place; quick render while a slider moves
       stlChange(it, () => { it.set[e.dataset.k] = v; }, e.type === "range");
       refreshLabels();
@@ -1496,22 +1555,25 @@ for (const b of document.querySelectorAll("#m3views button")) b.onclick = () => 
   stlChange(it, () => { it.set.m3yaw = +b.dataset.yaw; it.set.m3pitch = +b.dataset.pitch; }, false);
   loadForm(); update(true);
 };
-$("thinNum").addEventListener("change", () => { const it = single(); if (!it) return; const v = Math.max(0, Math.min(10, +$("thinNum").value || 0)); it.set.thin = v; $("thin").value = v; $("thinNum").value = v; refreshLabels(); update(false); });
+$("thinNum").addEventListener("change", () => { const L = formItems(); if (!L.length) return; const v = Math.max(0, Math.min(10, +$("thinNum").value || 0)); for (const x of L) x.set.thin = v; mixedUI(single() ? null : L); $("thin").value = v; $("thinNum").value = v; refreshLabels(); update(false); });
 for (const [grp, k] of [["lineMode", "lineMode"], ["imgMode", "imgMode"], ["m3style", "m3style"]])
   for (const b of document.querySelectorAll(`#${grp} button`)) b.onclick = () => {
-    const it = single(); if (!it) return;
-    if (it.type === "stl") stlChange(it, () => { it.set[k] = b.dataset.v; }, false); else it.set[k] = b.dataset.v;
+    const L = formItems(); if (!L.length) return;
+    for (const it of L) { if (it.type === "stl") stlChange(it, () => { it.set[k] = b.dataset.v; }, false); else it.set[k] = b.dataset.v; }
     for (const o of document.querySelectorAll(`#${grp} button`)) o.setAttribute("aria-pressed", o === b ? "true" : "false");
+    if (!single()) mixedUI(L);
     renderList(); update(true);
   };
 let listT = null; function renderListSoon() { clearTimeout(listT); listT = setTimeout(renderList, 250); }
 const textName = t => "Text: " + (String(t).split("\n")[0].trim().slice(0, 24) || "(empty)");
 // section resets: put the listed settings back to the item type's defaults
 function resetKeys(keys) {
-  const it = single(); if (!it) return;
-  const d = { ...FORM_DEF, ...TYPE_DEF[it.type] };
-  for (const k of keys) it.set[k] = JSON.parse(JSON.stringify(d[k]));
-  if (keys.includes("speck") && it.src.splitToken) for (const x of splitMembers(it)) x.set.speck = it.set.speck;   // shared cleanup on split images
+  const L = formItems(); if (!L.length) return;
+  for (const it of L) {
+    const d = { ...FORM_DEF, ...TYPE_DEF[it.type] };
+    for (const k of keys) it.set[k] = JSON.parse(JSON.stringify(d[k]));
+    if (keys.includes("speck") && it.src.splitToken) for (const x of splitMembers(it)) x.set.speck = it.set.speck;   // shared cleanup on split images
+  }
   loadForm(); update(true);
 }
 const secKeys = (sec, skip = []) => [...$(sec).querySelectorAll("[data-k]")].map(e => e.dataset.k).filter(k => !skip.includes(k));
@@ -1520,10 +1582,12 @@ $("textRevert").onclick = () => resetKeys(secKeys("textSec", ["txt"]));
 $("hwReset").onclick = () => resetKeys(HW_KEYS);
 $("stipRevert").onclick = () => resetKeys(secKeys("stipSec"));
 $("toneReset").onclick = () => resetKeys(TONE_KEYS);
-$("linesRevert").onclick = () => { const it = single(); if (!it) return;
-  resetKeys([...secKeys("inkSec"), ...secKeys("linesSec"), "lineMode", ...(it.type === "image" && !it.src.split ? ["bgOn", "bgTol", "bgLargest"] : [])]); };
+$("linesRevert").onclick = () => { const it = lead(); if (!it) return;
+  resetKeys([...secKeys("inkSec"), ...secKeys("linesSec"), "lineMode", ...(single() && it.type === "image" && !it.src.split ? ["bgOn", "bgTol", "bgLargest"] : [])]); };
 $("hwRoll").onclick = () => { const it = single(); if (!it) return; it.set.hwSeed = 1 + Math.floor(Math.random() * 9999); $("hwSeed").value = it.set.hwSeed; update(false); };
-$("fillRevert").onclick = () => { const it = single(); if (!it) return; for (const e of $("fillSec").querySelectorAll("[data-k]")) it.set[e.dataset.k] = FORM_DEF[e.dataset.k]; if (it.type === "text") it.set.pattern = "hatch"; loadForm(); update(false); };
+$("fillRevert").onclick = () => { const L = formItems(); if (!L.length) return;
+  for (const it of L) { for (const e of $("fillSec").querySelectorAll("[data-k]")) it.set[e.dataset.k] = FORM_DEF[e.dataset.k]; if (it.type === "text") it.set.pattern = "hatch"; }
+  loadForm(); update(false); };
 
 // ---------- fonts ----------
 function fillFonts(cur) {
@@ -1847,7 +1911,7 @@ function duplicate() {
   const gmap = new Map(), tmap = new Map(), copies = [];
   for (const it of L) { const c = cloneItem(it); c.view.cx += 5; c.view.cy -= 5;
     if (it.src.splitToken) { if (!tmap.has(it.src.splitToken)) tmap.set(it.src.splitToken, {}); c.src = { ...it.src, splitToken: tmap.get(it.src.splitToken) }; }
-    if (it.group != null) { if (!gmap.has(it.group)) { const g = nextGroup++; gmap.set(it.group, g); groupNames.set(g, (groupNames.get(it.group) || "Group") + " copy"); if (groupMasks.has(it.group)) groupMasks.set(g, { ...groupMasks.get(it.group) }); } c.group = gmap.get(it.group); }
+    if (it.group != null) { if (!gmap.has(it.group)) { const g = nextGroup++; gmap.set(it.group, g); groupNames.set(g, (groupNames.get(it.group) || "Group") + " copy"); if (groupMasks.has(it.group)) groupMasks.set(g, { ...groupMasks.get(it.group) }); if (groupHalos.has(it.group)) groupHalos.set(g, { ...groupHalos.get(it.group) }); } c.group = gmap.get(it.group); }
     copies.push(c); }
   items.push(...copies); sel = new Set(copies.map(c => c.id)); selChanged(); update(true);
 }
@@ -2211,10 +2275,10 @@ for (const b of document.querySelectorAll("[data-revert]")) b.onclick = () => { 
 const HIST_MAX = 100;
 let undoStack = [], redoStack = [], curSnap = null, commitT = null, restoring = false;
 function snap() {
-  return { items: items.map(it => ({ ...it, view: { ...it.view }, set: JSON.parse(JSON.stringify(it.set)) })), sel: [...sel], groupNames: new Map(groupNames), groupMasks: new Map([...groupMasks].map(([k, v]) => [k, { ...v }])),
+  return { items: items.map(it => ({ ...it, view: { ...it.view }, set: JSON.parse(JSON.stringify(it.set)) })), sel: [...sel], groupNames: new Map(groupNames), groupMasks: new Map([...groupMasks].map(([k, v]) => [k, { ...v }])), groupHalos: new Map([...groupHalos].map(([k, v]) => [k, { ...v }])),
            globals: GLOBAL_IDS.map(e => readEl(e)) };
 }
-const snapKey = s => JSON.stringify([s.items.map(it => [it.id, it.type, it.name, it.visible, it.locked, it.colour, it.group, it.view, it.set]), s.globals, [...s.groupNames], [...s.groupMasks]]);
+const snapKey = s => JSON.stringify([s.items.map(it => [it.id, it.type, it.name, it.visible, it.locked, it.colour, it.group, it.view, it.set]), s.globals, [...s.groupNames], [...s.groupMasks], [...(s.groupHalos || [])]]);
 function commitNow() {
   clearTimeout(commitT); commitT = null;
   if (restoring) return;
@@ -2233,6 +2297,7 @@ function restore(s) {
   sel = new Set(s.sel.filter(id => items.some(i => i.id === id)));
   groupNames.clear(); for (const [k, v] of s.groupNames) groupNames.set(k, v);
   groupMasks.clear(); for (const [k, v] of s.groupMasks || []) groupMasks.set(k, { ...v });
+  groupHalos.clear(); for (const [k, v] of s.groupHalos || []) groupHalos.set(k, { ...v });
   GLOBAL_IDS.forEach((e, i) => writeEl(e, s.globals[i]));
   savePen();
   drag = null;
@@ -2346,12 +2411,12 @@ let activeTab = "posSec";
 const typeLabel = it => it.type === "svg" ? "SVG" : it.type === "image" ? (it.src.split ? "Image · colour" : it.set.imgMode === "stipple" ? "Image · stipple" : "Image · traced") : it.type === "text" ? "Text" :
   it.type === "gen" ? "Pattern · " + (Gen.TYPES[it.set.gType] || { name: "" }).name : it.type === "stl" ? "3D model" : "";
 function panelUI() {
-  const any = sel.size > 0, it = single();
+  const any = sel.size > 0, one = single(), it = lead();
   $("selPanel").hidden = !any;
   if (!any) return;
   const L = selItems(), groups = new Set(L.map(x => x.group));
-  $("selName").textContent = it ? it.name : groups.size === 1 && L[0].group != null ? groupName(L[0].group, L) : `${L.length} items`;
-  $("selType").textContent = it ? typeLabel(it) : groups.size === 1 && L[0].group != null ? `group of ${L.length}` : "selection";
+  $("selName").textContent = one ? one.name : groups.size === 1 && L[0].group != null ? groupName(L[0].group, L) : `${L.length} items`;
+  $("selType").textContent = one ? typeLabel(one) : groups.size === 1 && L[0].group != null ? `group of ${L.length}` : "selection";
   const show = it ? activeTab : "posSec";
   for (const b of document.querySelectorAll(".tabs button")) { b.disabled = b.dataset.pane !== "posSec" && !it; b.setAttribute("aria-selected", String(b.dataset.pane === show)); }
   $("posPane").hidden = show !== "posSec"; $("paneDraw").hidden = show !== "paneDraw"; $("paneHalo").hidden = show !== "paneHalo";
@@ -2359,7 +2424,7 @@ function panelUI() {
 }
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => { activeTab = b.dataset.pane; panelUI(); };
 for (const b of document.querySelectorAll("#fillTiles button")) b.onclick = () => {
-  if (!single()) return;
+  if (!lead()) return;
   $("pattern").value = b.dataset.v; $("pattern").dispatchEvent(new Event("input"));
 };
 
