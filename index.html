@@ -4213,6 +4213,7 @@ function layout(M, W, H) {
 }
 const STARS = (() => { let s = 7; const r = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646; return Array.from({ length: 110 }, () => ({ x: r(), y: r(), z: r() < 0.25 ? 2.5 : r() < 0.6 ? 2 : 1.5, b: r() < 0.3 })); })();
 let sim = { t: 1, playing: false, raf: 0, cum: [], total: 0, cols: [] };
+let sliderRaf = 0, sliderLive = false;   // 3D camera slider moving: draw live outlines
 function draw(M) {
   const cv = $("cv"), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
   cv.width = W * dpr; cv.height = H * dpr;
@@ -4249,7 +4250,7 @@ function draw(M) {
   drawRulers(g, M, W, H, ox, oy, k, C);
   $("areaLab").textContent = `PLOTTING AREA ${+(M.area.x1 - M.area.x0).toFixed(1)} × ${+(M.area.y1 - M.area.y0).toFixed(1)} MM`;
   const P = pen(), lw = $("trueW").checked ? Math.max(0.6, P.penW * k) : 1;
-  if (drag && drag.h) {        // live drag: outlines of the moving items only; everything recomputes on release
+  if ((drag && drag.h) || sliderLive) {        // live drag or 3D slider: outlines of the moving items only; everything recomputes on release
     for (const part of result.parts) if (!sel.has(part.it.id)) drawPart(g, T, part, lw);
     g.lineWidth = 1;
     for (const it of selItems()) { g.strokeStyle = shownColour(itemColour(it)); g.beginPath();
@@ -4257,7 +4258,7 @@ function draw(M) {
       for (const s of sh) for (const rr of s.rings) { if (n > lim) break; n += rr.pts.length; g.moveTo(...T(rr.pts[0])); for (const p of rr.pts.slice(1)) g.lineTo(...T(p)); if (rr.closed) g.closePath(); }
       g.stroke(); }
     drawBox(g, T); floatUI(null);
-    if (drag.h === "rot" && drag.label) {
+    if (drag && drag.h === "rot" && drag.label) {
       const D = drag.label; g.font = "600 12px Nunito, sans-serif"; const w = g.measureText(D.t).width + 14;
       g.fillStyle = C.panel; g.strokeStyle = C.accent; g.lineWidth = 1; g.beginPath(); g.roundRect(D.x + 16, D.y + 14, w, 22, 6); g.fill(); g.stroke();
       g.fillStyle = C.accent; g.fillText(D.t, D.x + 23, D.y + 29);
@@ -4772,7 +4773,13 @@ for (const e of KEYED) {
     if (e.type === "number" && !isFinite(v)) return;
     if (it.type === "stl" && e.dataset.k.startsWith("m3")) {   // 3D settings: model turns in place; quick render while a slider moves
       stlChange(it, () => { it.set[e.dataset.k] = v; }, e.type === "range");
-      refreshLabels(); update(true); return;
+      refreshLabels();
+      if (e.type === "range") {   // live: redraw the quick render every frame while the slider moves; the full render runs on release
+        sliderLive = true;
+        if (!sliderRaf) sliderRaf = requestAnimationFrame(() => { sliderRaf = 0; if (!sliderLive) return; syncPosFields(); draw(machine()); });
+        return;
+      }
+      update(true); return;
     }
     it.set[e.dataset.k] = v;
     // Ignore specks on a colour-split image works on the whole image (one shared cleanup), so every ink gets it
@@ -4785,7 +4792,7 @@ for (const e of KEYED) {
     refreshLabels();
     update(true);
   });
-  if (e.type === "range" && e.dataset.k.startsWith("m3")) e.addEventListener("change", () => { const it = single(); if (it && it.type === "stl" && it._draft) { stlChange(it, () => {}, false); update(true); } });
+  if (e.type === "range" && e.dataset.k.startsWith("m3")) e.addEventListener("change", () => { sliderLive = false; const it = single(); if (it && it.type === "stl" && it._draft) { stlChange(it, () => {}, false); update(true); } });
 }
 // change an STL item's view or settings, keeping the model's centre where it is on the bed
 function stlChange(it, fn, draft) {
