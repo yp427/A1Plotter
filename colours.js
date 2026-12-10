@@ -137,7 +137,8 @@ const Colours = (() => {
       if (darkImg(a) && darkImg(c)) return true;
       const p = lab(...a.map(Math.round)), q = lab(...c.map(Math.round)), e = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
       if (e > tol) return false;
-      const ca = Math.hypot(p[1], p[2]), cc = Math.hypot(q[1], q[2]);
+      // a hueless near-black counts as grey here: its faint tint (olive, brown) isn't a hue a pen shows
+      const ca = darkImg(a) ? 0 : Math.hypot(p[1], p[2]), cc = darkImg(c) ? 0 : Math.hypot(q[1], q[2]);
       if (ca >= HUE_C && cc >= HUE_C) { const dh = Math.abs(((Math.atan2(p[2], p[1]) - Math.atan2(q[2], q[1])) * 180 / Math.PI % 360 + 540) % 360 - 180); return dh <= TOL_HUE; }
       if (ca >= HUE_C || cc >= HUE_C) return e <= tol / 2;
       return true;
