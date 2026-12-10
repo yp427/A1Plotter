@@ -303,10 +303,13 @@
   .sidegrip::after { content:""; position:absolute; left:3px; top:0; bottom:0; width:2px; background:transparent; transition:background .12s; }
   .sidegrip:hover::after, .sidegrip.drag::after { background:var(--accent); }
   body.sideDrag, body.sideDrag * { cursor:col-resize !important; user-select:none !important; }
-  .sidetab { position:absolute; top:50%; right:var(--sideW); transform:translateY(-50%); width:16px; height:52px; padding:0; z-index:16; border:1px solid var(--line); border-right:none; border-radius:9px 0 0 9px; background:var(--panel); color:var(--mute); display:flex; align-items:center; justify-content:center; }
-  .sidetab:hover { color:var(--accent); }
-  .sidetab svg { width:8px; height:12px; transition:transform .15s; }
-  body.sideHidden .sidetab svg { transform:scaleX(-1); }
+  .sidetab { position:absolute; top:50%; right:var(--sideW); transform:translateY(-50%); width:12px; height:56px; padding:0; z-index:16; border:none; border-radius:0; background:none; display:block; }
+  .sidetab svg { display:block; width:12px; height:56px; overflow:visible; }
+  .sidetab .tb { fill:var(--panel); stroke:none; transition:fill .15s; }
+  .sidetab .te { fill:none; stroke:var(--line); stroke-width:1; transition:stroke .15s; }
+  .sidetab .td { fill:var(--line2); transition:fill .15s; }
+  .sidetab:hover .tb, .sidetab:focus-visible .tb { fill:var(--panel2); }
+  .sidetab:hover .td, .sidetab:focus-visible .td { fill:var(--accent); }
 
   /* ---------- help: short line in the panel, details on the circled ? ---------- */
   .hint { font-size:12px; color:var(--mute); margin-top:6px; line-height:1.35; }
@@ -642,7 +645,7 @@ Orbit on the preview: hold Alt (Option on a Mac) and drag the model, or double-c
   </div>
 </aside>
 <div class="sidegrip" id="sideGrip" aria-hidden="true" title="Drag to resize · double-click for the default width"></div>
-<button class="sidetab" id="sideTab" aria-label="Hide the side panel"><svg viewBox="0 0 8 12" aria-hidden="true"><path d="M2 1.5L6.5 6 2 10.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+<button class="sidetab" id="sideTab" aria-label="Hide the side panel"><svg viewBox="0 0 12 56" aria-hidden="true"><path class="tb" d="M12 0H7L0 7V49L7 56H12Z"/><path class="te" d="M12 .5H7.2L.5 7.2V48.8L7.2 55.5H12"/><circle class="td" cx="6.5" cy="22" r="1.3"/><circle class="td" cx="6.5" cy="28" r="1.3"/><circle class="td" cx="6.5" cy="34" r="1.3"/></svg></button>
 </div>
 
 <div class="menu" id="addMenu" hidden>
