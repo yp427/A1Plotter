@@ -289,6 +289,7 @@
   #inkCols .icrow button { margin-left:auto; height:26px; padding:0 10px; font-size:12px; }
   .pop .shadeOf { margin-top:8px; border-top:1px solid var(--line); padding-top:6px; font-size:12px; color:var(--mute); }
   .pop .shadeOf button { display:flex; align-items:center; gap:6px; width:100%; margin-top:4px; height:26px; font-size:12px; }
+  .pop .blank { display:flex; flex-direction:row; justify-content:flex-start; align-items:center; gap:7px; margin-top:8px; border-top:1px solid var(--line); padding-top:8px; font-size:13px; font-weight:600; color:var(--text); cursor:pointer; }
   .pop .shadeOf button span { width:14px; height:14px; border-radius:3px; }
   #planList { margin:12px 0 4px; padding-left:20px; }
   #planList li { margin:0 0 10px; line-height:1.45; }
@@ -436,9 +437,8 @@
     <div id="splitRows">
       <label>Colours: <b id="splitNVal">auto</b><input type="range" id="splitN" min="1" max="12" step="1" value="6"></label>
       <button type="button" id="splitAuto" class="revert">Back to the detected count</button>
-      <div class="tip">One item per ink. Colours of one hue that differ in lightness (light red, red, dark red) are shades of one ink: one pen, one plate, extra passes for the darker shades. Colours that blend two others along edges join the nearer one. The background colour and light greys and creams start as paper (eye off): turn an eye on to plot that colour. Hide an ink and its area goes to the nearest ink you plot; tick Leave blank to keep its area as bare paper.</div>
+      <div class="tip">One item per ink. Colours of one hue that differ in lightness (light red, red, dark red) are shades of one ink: one pen, one plate, extra passes for the darker shades. Colours that blend two others along edges join the nearer one. The background colour and light greys and creams start as paper (eye off): turn an eye on to plot that colour. Hide an ink and its area goes to the nearest ink you plot; Leave blank (in its colour swatch) keeps its area as bare paper.</div>
     </div>
-    <label class="check" id="blankRow" title="No ink for this colour: its area stays blank paper. Hiding an ink instead gives its area to the nearest ink."><input type="checkbox" id="blankOn"> Leave blank (no ink)</label>
     <div id="inkRows">
       <label>Shades<select data-k="shades" id="shades"><option value="1">1 (one pass)</option><option value="2">2</option><option value="3">3</option></select></label>
       <div class="tip" id="shadesNote"></div>

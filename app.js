@@ -1330,10 +1330,17 @@ function openPicker(it, anchor) {
   if (it.src && it.src.split && !isPaperItem(it)) {
     const others = splitMembers(it).filter(x => x !== it && !isPaperItem(x));
     if (others.length) {
-      const sec = document.createElement("div"); sec.className = "shadeOf"; sec.textContent = "Shade of… (same pen, one plate)";
+      const sec = document.createElement("div"); sec.className = "shadeOf join"; sec.textContent = "Shade of… (same pen, one plate)";
       for (const o of others) { const b = document.createElement("button"); b.innerHTML = `<span style="background:${shownColour(itemColour(o))}"></span>${o.name.split(" – ").pop()}`; b.onclick = () => joinInk(it, o); sec.appendChild(b); }
       pop.appendChild(sec);
     }
+  }
+  // Leave blank: this ink becomes paper (its area stays empty instead of going to the nearest ink)
+  if (it.src && it.src.split && !allPaper(it)) {
+    const row = document.createElement("label"); row.className = "blank"; row.title = "No ink for this colour: its area stays bare paper. Hiding it with the eye instead gives its area to the nearest ink.";
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!it.set.blank;
+    cb.onchange = () => { it.set.blank = cb.checked; it.visible = !cb.checked; const sh = pop.querySelector(".shadeOf.join"); if (sh) sh.hidden = cb.checked; renderList(); sectionUI(); update(false); };
+    row.append(cb, " Leave blank"); pop.appendChild(row);
   }
   document.body.appendChild(pop);
   const r = anchor.getBoundingClientRect(); pop.style.left = Math.min(r.left, innerWidth - 190) + "px"; pop.style.top = Math.min(r.bottom + 4, innerHeight - 200) + "px";
@@ -1445,7 +1452,6 @@ function sectionUI0() {
     $("splitOn").checked = sp; $("splitRows").hidden = !sp; $("imgPlain").hidden = sp;
     if (sp) { const S = it.src.split; $("splitN").max = S.max; $("splitN").value = S.colours.length;
       $("splitNVal").textContent = S.colours.length + (S.count ? ` (detected ${S.auto})` : " (detected)"); $("splitAuto").hidden = !S.count; }
-    $("blankRow").hidden = !sp || allPaper(it); $("blankOn").checked = sp && !!it.set.blank;
     $("inkRows").hidden = !sp || isPaperItem(it);
     if (sp && !isPaperItem(it)) inkUI(it);
   }
@@ -1792,8 +1798,6 @@ function resplit(it, count) {
   const keep = list.length > 1 && it.src.split ? list.reduce((b, x) => labD(x.origColour, it.origColour) < labD(b.origColour, it.origColour) ? x : b) : list[list.length - 1];
   sel = new Set([keep.id]); selChanged(); update(true);
 }
-$("blankOn").onchange = () => { const it = single(); if (!it || !it.src.split) return;
-  it.set.blank = $("blankOn").checked; it.visible = !it.set.blank; sectionUI(); renderList(); update(false); };
 $("splitOn").onchange = () => { const it = single(); if (it && it.type === "image") resplit(it, $("splitOn").checked ? 0 : null); };
 $("splitN").oninput = () => { $("splitNVal").textContent = $("splitN").value; };
 $("splitN").onchange = () => { const it = single(); if (!(it && it.src.split)) return; const n = +$("splitN").value; resplit(it, n === it.src.split.auto ? 0 : n); };
