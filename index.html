@@ -5360,13 +5360,16 @@ function hitHandle(e) {
   // just outside a corner: rotate
   for (const id of ["nw", "ne", "se", "sw"]) {
     const h = handlePos(B, id), [u, v] = HANDLES[id], dx = (p.x - h.x) * (u ? 1 : -1), dy = (p.y - h.y) * (v ? 1 : -1);
-    if ((dx > 0 || dy > 0) && dx > -tol && dy > -tol && Math.hypot(Math.max(0, dx), Math.max(0, dy)) <= R) return "rot";
+    if ((dx > 0 || dy > 0) && dx > -tol && dy > -tol && Math.hypot(Math.max(0, dx), Math.max(0, dy)) <= R) { rotCorner = id; return "rot"; }
   }
   return null;
 }
 const svgCursor = (d, fb) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke-linecap='round' stroke-linejoin='round'><g stroke='#000' stroke-width='4'>${d}</g><g stroke='#fff' stroke-width='1.8'>${d}</g></svg>`)}") 12 12, ${fb}`;
+const ROT_PATH = "M8 7.5L8 4.5L2 10L8 15.5L8 12.5A11.5 11.5 0 0 1 19.5 24L16.5 24L22 30L27.5 24L24.5 24A16.5 16.5 0 0 0 8 7.5Z";
+const rotCursor = deg => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'><g transform='rotate(${deg} 16 16)'><path d='${ROT_PATH}' fill='#fff' stroke='#fff' stroke-width='3' stroke-linejoin='round'/><path d='${ROT_PATH}' fill='#000'/></g></svg>`)}") 16 16, alias`;
+const ROT_CURSOR = { ne: rotCursor(0), se: rotCursor(90), sw: rotCursor(180), nw: rotCursor(270) };
+let rotCorner = "ne";
 const CURSOR = { move: "move", nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize",
-  rot: svgCursor("<path d='M5 17A11 11 0 0 1 17 5'/><path d='M12 3.5L17 5l-1.5 5'/><path d='M3.5 12L5 17l5-1.5'/>", "alias"),
   orbit: svgCursor("<circle cx='12' cy='12' r='8'/><ellipse cx='12' cy='12' rx='8' ry='3'/>", "move") };
 // turn items by a degrees about P; each item's own origin goes round P, so a single item turns about its centre
 function rotateBy(L, a, P, O0) {
@@ -5417,7 +5420,7 @@ cv.addEventListener("pointermove", e => {
     const pb = toBed(e), ob = orbitItem(); let h = null;
     if (ob) h = inRing(ob, pb) ? "orbit" : null;
     else { h = hitHandle(e); if (!h) { const it = itemAt(pb); h = it ? (e.altKey && it.type === "stl" ? "orbit" : "move") : null; } }
-    cv.style.cursor = h ? CURSOR[h] : "default"; return;
+    cv.style.cursor = h === "rot" ? ROT_CURSOR[rotCorner] : h ? CURSOR[h] : "default"; return;
   }
   if (drag.h === "orbit") {     // left-right orbits, up-down tilts; Shift snaps to 15°; quick render while moving
     const it = drag.it, dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
