@@ -690,12 +690,14 @@ function compute() {
     per.push({ it, strokes: st });
   }
   // halos and masks: each one cuts the items below it, working down from the top of the list
-  for (const p of per) p.own = p.strokes;
+  for (const p of per) { p.own = p.strokes; p.cut = []; }
+  // cut a lower item and remember what cut it (shown in the Halo tab: "cut by")
+  const cutBy = (j, src, fn) => { const a = per[j].strokes, b = fn(a); if (b.length !== a.length || b.some((x, k) => x !== a[k])) if (!per[j].cut.some(c => c.label === src.label)) per[j].cut.push(src); per[j].strokes = b; };
   for (let i = per.length - 1; i >= 0; i--) {
     const it = per[i].it;
     if (it.set.haloOn && per[i].strokes.length) {
       const h = haloOf(it, per[i].strokes, penFor(it));
-      if (h) { for (let j = 0; j < i; j++) per[j].strokes = clipOut(per[j].strokes, h); per[i].edge = h.edge; }
+      if (h) { const src = { label: `${it.name} (halo)`, ids: [it.id] }; for (let j = 0; j < i; j++) cutBy(j, src, a => clipOut(a, h)); per[i].edge = h.edge; }
     }
     it._maskNote = "";
     if (it.set.maskOn && per[i].own.length) {
@@ -703,7 +705,7 @@ function compute() {
       try { m = maskOf([it], [per[i].own], penFor(it), it.set, it); } catch (e) { console.error(e); }
       if (!m) { it._maskNote = "This item has no shape to mask with."; continue; }
       const win = it.set.maskMode === "window";
-      for (let j = 0; j < i; j++) per[j].strokes = clipRegion(per[j].strokes, m, win);
+      { const src = { label: `${it.name} (mask)`, ids: [it.id] }; for (let j = 0; j < i; j++) cutBy(j, src, a => clipRegion(a, m, win)); }
       it._maskNote = i ? `Mask area ${m.area.toFixed(0)} mm². Cuts ${i} item${i > 1 ? "s" : ""} below.` : "Nothing below this item to mask: move it above the items it should cut.";
       if (!it.set.maskDraw) { per[i].strokes = []; per[i].edge = null; per[i].ghost = m.edge; }
       if (m.winEdge.length) per[i].edge = [...(per[i].edge || []), ...m.winEdge];
@@ -716,7 +718,7 @@ function compute() {
       const all = mem.flatMap(p => p.strokes); if (!all.length) continue;
       let h = null;
       try { h = haloOf(hs, all, penFor(it), hs.s); } catch (e) { console.error(e); }
-      if (h) { for (let j = 0; j < i; j++) if (!hs.ids.includes(per[j].it.id)) per[j].strokes = clipOut(per[j].strokes, h); per[i].edge = [...(per[i].edge || []), ...h.edge]; }
+      if (h) { const src = { label: `${haloSetName(hs)} (shared halo)`, ids: [...hs.ids] }; for (let j = 0; j < i; j++) if (!hs.ids.includes(per[j].it.id)) cutBy(j, src, a => clipOut(a, h)); per[i].edge = [...(per[i].edge || []), ...h.edge]; }
     }
     const g = it.group, gBottom = g != null && per.findIndex(p => p.it.group === g) === i;
     // group mask: the whole group's shape, applied once the loop reaches the group's bottom member
@@ -727,12 +729,14 @@ function compute() {
       if (!groupMaskHold.has(g)) groupMaskHold.set(g, { _c: {} });
       try { if (mem.length) m = maskOf(mem.map(o => o.p.it), mem.map(o => o.p.own), penFor(mem[0].p.it), gs, groupMaskHold.get(g)); } catch (e) { console.error(e); }
       if (!m) { groupMaskNote.set(g, "This group has no shape to mask with."); continue; }
-      for (let j = 0; j < i; j++) per[j].strokes = clipRegion(per[j].strokes, m, gs.maskMode === "window");
+      { const src = { label: `${groupName(g, mem.map(o => o.p.it))} (group mask)`, ids: items.filter(x => x.group === g).map(x => x.id) }; for (let j = 0; j < i; j++) cutBy(j, src, a => clipRegion(a, m, gs.maskMode === "window")); }
       groupMaskNote.set(g, i ? `Mask area ${m.area.toFixed(0)} mm². Cuts ${i} item${i > 1 ? "s" : ""} below the group.` : "Nothing below this group to mask: move it above the items it should cut.");
       if (!gs.maskDraw) { for (const o of mem) { o.p.strokes = []; o.p.edge = null; } per[i].ghost = m.edge; }
       if (m.winEdge.length) per[i].edge = [...(per[i].edge || []), ...m.winEdge];
     }
   }
+  for (const it of items) it._cutBy = [];
+  for (const p of per) p.it._cutBy = p.cut;
   result = { parts: per.map(p => ({ it: p.it, strokes: p.edge && p.edge.length ? [...p.strokes, ...p.edge] : p.strokes })) };
   result.ghosts = per.filter(p => p.ghost && p.ghost.length).map(p => ({ it: p.it, edge: p.ghost }));
   result.strokes = result.parts.flatMap(p => p.strokes);
@@ -1226,6 +1230,9 @@ const groupMasks = new Map(), groupMaskHold = new Map(), groupMaskNote = new Map
 // selection halos: a set of 2+ items joined into one shape with one margin around it ({ ids, s: halo settings, _c: cache })
 let haloSets = [];
 const HALO_KEYS = () => Object.keys(FORM_DEF).filter(k => k.startsWith("halo"));
+// names of a halo set's items ("Red + Dark blue + Text: Hi"); halo sets an item belongs to that are switched on
+const haloSetName = h => h.ids.map(id => byId(id)).filter(Boolean).map(x => x.name).join(" + ");
+const linkedHalos = it => haloSets.filter(h => h.s.haloOn && h.ids.includes(it.id));
 // drop deleted items from halo sets; a set left with one item hands its halo to that item (if it has none of its own)
 function pruneHalos() {
   const live = new Set(items.map(i => i.id));
@@ -1437,6 +1444,54 @@ function refreshLabels() {
 }
 // show the sections that fit the selected item
 function sectionUI() { sectionUI0(); panelUI(); }
+// Halo tab, one item: shared halos it belongs to, and what cuts its lines
+const linkBtn = (label, ids) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.onclick = () => { sel = new Set(ids.filter(id => byId(id))); selChanged(); }; return b; };
+function haloLinkUI(one) {
+  const box = $("haloLink"), cut = $("haloCut");
+  const L = one ? linkedHalos(one) : [];
+  box.hidden = !L.length; box.textContent = "";
+  if (L.length) {
+    box.append("Part of a shared halo with ");
+    L.forEach((h, k) => { if (k) box.append("; and with "); box.append(linkBtn(h.ids.filter(id => id !== one.id).map(id => byId(id)).filter(Boolean).map(x => x.name).join(", "), h.ids)); });
+    box.append(one.set.haloOn ? ". This item also has its own halo below." : ". Click the names to select them together and change its margin; untick to remove it.");
+    // shown: the shared halo (checked, its margin); the fields edit it only when those items are selected together
+    if (!one.set.haloOn) { $("haloOn").checked = true; for (const e of $("haloRows").querySelectorAll("[data-k]")) writeEl(e, L[0].s[e.dataset.k]); }
+  }
+  setDis($("haloRows"), !!L.length && !one.set.haloOn);
+  const C = one ? one._cutBy || [] : [];
+  cut.hidden = !C.length; cut.textContent = "";
+  if (C.length) { cut.append("This item's lines are cut by: "); C.forEach((c, k) => { if (k) cut.append(", "); cut.append(linkBtn(c.label, c.ids)); }); cut.append(". Click one to select it."); }
+}
+// untick on an item in a shared halo: ask whether to take just this item out, or remove the whole halo
+let haloAsk = null;
+function askUnlink(it) {
+  const L = linkedHalos(it);
+  haloAsk = it;
+  $("haloDlgMsg").textContent = `"${it.name}" is part of ${L.length > 1 ? "shared halos" : "a shared halo"} with:`;
+  const ul = $("haloDlgList"); ul.innerHTML = "";
+  for (const h of L) for (const id of h.ids) { const x = byId(id); if (x && x !== it) { const li = document.createElement("li"); li.textContent = x.name; ul.appendChild(li); } }
+  const note = document.createElement("p"); note.style.margin = "10px 0 0"; note.style.color = "var(--mute)"; note.style.fontSize = "13px";
+  note.textContent = "Just this item: the others keep their halo around themselves. The whole halo: it comes off all of them.";
+  ul.after(note); $("haloDlg").addEventListener("close", () => note.remove(), { once: true });
+  $("haloDlgOne").textContent = "Just this item"; $("haloDlgAll").textContent = L.length > 1 ? "All those halos" : "The whole halo";
+  $("haloDlg").showModal();
+}
+function unlinkDone(mode) {
+  const it = haloAsk; haloAsk = null; $("haloDlg").close();
+  if (!it) return;
+  if (mode) {
+    const L = linkedHalos(it);
+    it.set.haloOn = false;
+    if (mode === "one") for (const h of L) h.ids = h.ids.filter(id => id !== it.id);
+    else haloSets = haloSets.filter(h => !L.includes(h));
+    pruneHalos();
+  }
+  loadForm(); update(false);
+}
+$("haloDlgOne").onclick = () => unlinkDone("one");
+$("haloDlgAll").onclick = () => unlinkDone("all");
+$("haloDlgCancel").onclick = () => unlinkDone(null);
+$("haloDlg").addEventListener("cancel", e => { e.preventDefault(); unlinkDone(null); });
 // several items: controls that hold one item's own content stay off (greyed)
 function setDis(el, on) { el.classList.toggle("dis", on); for (const c of el.querySelectorAll("input,select,button,textarea")) c.disabled = on; }
 // colour-split images in the selection: one unit per split image (its inks share a token), one per plain image
@@ -1466,6 +1521,7 @@ function sectionUI0() {
   $("haloTip").dataset.help = many
     ? `The ${sel.size} selected items are joined into one shape and the margin goes around it. Lines of every other item below the top selected item are cut away inside it, other colours of the same image included. This halo belongs to exactly this set of items: select the same items again to change it.`
     : "Lines of every item below this one are cut away inside the margin, so text stays readable over a busy picture.";
+  haloLinkUI(one);
   const rep = id => targetsOf($(id)).at(-1) || it;
   // fill
   if (!$("fillSec").hidden) {
@@ -1581,6 +1637,7 @@ for (const e of KEYED) {
       if (e.id === "thin") $("thinNum").value = v;
       mixedUI(); refreshLabels(); update(true); return;
     }
+    if (e.id === "haloOn" && !v && linkedHalos(it).length) { askUnlink(it); return; }
     if (it.type === "stl" && e.dataset.k.startsWith("m3")) {   // 3D settings: model turns in place; quick render while a slider moves
       stlChange(it, () => { it.set[e.dataset.k] = v; }, e.type === "range");
       refreshLabels();
@@ -1734,6 +1791,13 @@ function loadFile(f) {
   if (/^image\/(png|jpeg|webp|gif|bmp)$/.test(f.type)) return loadImage(f);
   f.text().then(t => loadSvgText(t, f.name));
 }
+// colour images (2+ ink colours, at least one of them a real colour, not a grey) split into one item per colour on import
+function importSplit(raster) {
+  let S = null;
+  try { S = Colours.split(splitAnalysis(raster), 0); } catch (e) { console.error(e); }
+  const ink = S ? S.colours.filter(c => !c.paper) : [];
+  return ink.length >= 2 && ink.some(c => Colours.chroma(c.hex) > 20) ? S : null;
+}
 async function loadImage(f) {
   $("warns").textContent = "";
   let bmp;
@@ -1747,10 +1811,8 @@ async function loadImage(f) {
   for (let i = 0; i < W * H; i++) lum[i] = (0.299 * rgb[4 * i] + 0.587 * rgb[4 * i + 1] + 0.114 * rgb[4 * i + 2]) / 255;
   const raster = { lum, rgb, W, H, scaleBack: 1 / k };
   // colour images (2+ ink colours, at least one of them a real colour, not a grey) split into one item per colour
-  let S = null;
-  try { S = Colours.split(splitAnalysis(raster), 0); } catch (e) { console.error(e); }
-  const ink = S ? S.colours.filter(c => !c.paper) : [];
-  if (ink.length >= 2 && ink.some(c => Colours.chroma(c.hex) > 20)) {
+  const S = importSplit(raster);
+  if (S) {
     const list = splitItems(raster, f.name, 0, [], S), g = nextGroup++;
     groupNames.set(g, `${stripExt(f.name)} (${list.length} inks)`);
     const M = machine(), b0 = baseBox(list[0]), kk = Math.floor(fitScale(b0.w, b0.h, M) * 1000) / 1000;
@@ -1843,7 +1905,7 @@ function joinInk(it, target) {
 }
 // tol: null = split off (one item traced on brightness), 0 = default tolerance, n = that tolerance (Lab ΔE)
 // selectAll: keep every new item selected (the tolerance was changed from a group or multi-selection)
-function resplit(it, tol, selectAll = false) {
+function resplit(it, tol, selectAll = false, fresh = false) {
   const tok = it.src.splitToken, old = tok ? items.filter(x => x.src.splitToken === tok) : [it];
   const at = Math.min(...old.map(x => items.indexOf(x))), view = { ...it.view }, name = it.src.baseName || it.name;
   const g0 = old.every(x => x.group != null && x.group === old[0].group) ? old[0].group : null;
@@ -1852,7 +1914,7 @@ function resplit(it, tol, selectAll = false) {
     const one = newItem("image", name, { raster: it.src.raster, baseName: name });
     one.mmPerUnit = 25.4 / 96; one.set = JSON.parse(JSON.stringify(it.set)); one.set.imgMode = "trace";
     list = [one];
-  } else list = splitItems(it.src.raster, name, tol, old);
+  } else list = splitItems(it.src.raster, name, tol, fresh ? [] : old);
   items = items.filter(x => !old.includes(x));
   // halo sets that held any of the old inks now hold all the new ones
   const oldIds = old.map(x => x.id);
@@ -1968,6 +2030,37 @@ $("fit").onclick = () => {
   update(true);
 };
 $("centre").onclick = () => { const L = selItems(); if (!L.length) return; const M = machine(), B = unionBox(L); moveBy(L, M.centre.x - (B.x0 + B.x1) / 2, M.centre.y - (B.y0 + B.y1) / 2); update(true); };
+// Reset: the selected items back to how they were imported (whole image for a colour-split ink): drawing settings,
+// colour split, preview colours, hidden paper colours, halos (own and shared) and masks. Size and position stay.
+function resetImported() {
+  const L = selItems(); if (!L.length) return;
+  const units = [], seen = new Set();
+  for (const it of L) { const k = it.src.splitToken || it; if (!seen.has(k)) { seen.add(k); units.push(it); } }
+  const done = [];
+  for (const it of units) {
+    const mem = it.src.splitToken ? items.filter(x => x.src.splitToken === it.src.splitToken) : [it], ids = mem.map(x => x.id);
+    for (const h of haloSets) h.ids = h.ids.filter(id => !ids.includes(id));
+    haloSets = haloSets.filter(h => h.ids.length >= 2);
+    const g = mem[0].group; if (g != null && mem.every(x => x.group === g)) groupMasks.delete(g);
+    for (const x of mem) {
+      const keep = { txt: x.set.txt, gType: x.set.gType };
+      x.set = JSON.parse(JSON.stringify({ ...FORM_DEF, ...TYPE_DEF[x.type] })); x.set.gp = {};
+      if (x.type === "text") x.set.txt = keep.txt;
+      if (x.type === "gen") x.set.gType = keep.gType;
+      x.colour = null; x.visible = true;
+    }
+    if (it.type === "image") {
+      const S = importSplit(it.src.raster);
+      if (S) { done.push(...resplit(it, 0, true, true)); continue; }
+      if (it.src.split) { done.push(...resplit(it, null, true)); continue; }
+    }
+    done.push(...mem);
+  }
+  pruneHalos();
+  sel = new Set(done.filter(x => items.includes(x)).map(x => x.id)); selChanged(); update(true);
+  flashNote("Back to how it was imported (size and position kept). Ctrl+Z undoes it.");
+}
+$("resetAll").onclick = resetImported;
 $("revert").onclick = () => {
   const M = machine();
   for (const it of selItems()) { it.view.rot = 0; it.view.mx = 1; it.view.my = 1; it.view.sx = it.view.sy = it.mmPerUnit; it.view.cx = M.centre.x; it.view.cy = M.centre.y; }
@@ -2602,6 +2695,7 @@ function openCtx(x, y) {
   add(vis ? "Hide" : "Show", () => { for (const x of L) { x.visible = !vis; if (!vis) x.set.blank = false; } renderList(); update(false); });
   add(lck ? "Unlock" : "Lock", () => { for (const x of L) x.locked = !lck; renderList(); update(false); });
   add("Duplicate", duplicate, "Ctrl+D");
+  add("Reset to as imported", resetImported);
   if (L.length > 1 && !(u && u.g != null)) add("Group", group, "Ctrl+G");
   if (L.some(x => x.group != null)) add("Ungroup", ungroup, "Ctrl+Shift+G");
   sep();

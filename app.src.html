@@ -123,6 +123,9 @@
   .selnote { font-size:12px; color:var(--mute); padding:10px 14px; }
   #grpNote { margin:0 0 4px; }
   .dis { opacity:.45; }
+  .selhead #resetAll { margin-left:auto; flex-shrink:0; height:26px; padding:0 10px; font-size:12px; font-weight:700; background:transparent; border:1px solid var(--line2); color:var(--mute); border-radius:8px; }
+  .selhead #resetAll:hover { color:var(--text); border-color:var(--accent); }
+  #haloLink button, #haloCut button { display:inline; padding:0; border:none; background:none; color:var(--accent); font:inherit; text-decoration:underline; cursor:pointer; height:auto; }
   label.mixed input:not([type=checkbox]):not([type=range]), label.mixed select { border-style:dashed !important; border-color:var(--accent2) !important; }
   .seg.mixed, .fillTiles.mixed { outline:1.5px dashed var(--accent2); outline-offset:4px; border-radius:8px; }
   label.mixed input[type=checkbox], label.mixed input[type=range] { outline:1.5px dashed var(--accent2); outline-offset:2px; }
@@ -412,7 +415,7 @@
   </div>
   <div id="selNote" class="selnote" hidden></div>
   <div id="selPanel" hidden>
-    <div class="selhead"><span id="selName"></span><span id="selType"></span></div>
+    <div class="selhead"><span id="selName"></span><span id="selType"></span><button type="button" id="resetAll" class="mini" data-tip="Back to how it was imported: drawing settings, colour split, halos and masks. Size and position stay." data-tip-pos="below">Reset</button></div>
     <div class="tabs" role="tablist">
       <button role="tab" data-pane="posSec" aria-selected="true">Position</button>
       <button role="tab" data-pane="paneDraw" aria-selected="false">Source</button>
@@ -628,10 +631,13 @@ Orbit on the preview: hold Alt (Option on a Mac) and drag the model, or double-c
     <div class="pane" id="paneHalo" hidden>
   <details open id="haloSec" data-for="svg image text gen stl"><summary>Halo</summary>
     <label class="check"><input type="checkbox" data-k="haloOn" id="haloOn"> <span id="haloOnTxt">Blank a margin around this item</span> <button type="button" class="help" id="haloTip" aria-label="More info" data-help="Lines of every item below this one are cut away inside the margin, so text stays readable over a busy picture.">?</button></label>
+    <div class="tip" id="haloLink" hidden></div>
+    <div id="haloRows">
     <div class="row"><label>Margin (mm)<input type="number" data-k="haloW" id="haloW" step="0.5" min="0.1" value="2"></label>
       <label>Shape<select data-k="haloShape" id="haloShape"><option value="follow">Follow the item</option><option value="box">Rounded box</option></select></label></div>
     <label class="check"><input type="checkbox" data-k="haloEdge" id="haloEdge"> Draw the halo's edge</label>
-    
+    </div>
+    <div class="tip" id="haloCut" hidden></div>
   </details></div>
   </div>
 </aside>
@@ -727,6 +733,14 @@ Orbit on the preview: hold Alt (Option on a Mac) and drag the model, or double-c
     <div class="tip" id="tipsNote">Brings back every tip you turned off with "Don't show this again".</div>
   </div>
   <div class="dlgFoot"><button id="dispDone">Done</button></div>
+</dialog>
+<dialog id="haloDlg" aria-labelledby="haloDlgTitle">
+  <div class="dlgHead"><h3 id="haloDlgTitle">Remove the halo</h3></div>
+  <div class="dlgBody">
+    <p id="haloDlgMsg" style="margin:0 0 8px"></p>
+    <ul id="haloDlgList" style="margin:0 0 4px; padding-left:20px"></ul>
+  </div>
+  <div class="dlgFoot"><button id="haloDlgCancel" style="margin:0 auto 0 0;background:transparent;border:1px solid var(--line2);color:var(--text)">Cancel</button><button id="haloDlgOne" style="margin:0 8px 0 0;background:transparent;border:1px solid var(--line2);color:var(--text)">Just this item</button><button id="haloDlgAll">The whole halo</button></div>
 </dialog>
 <dialog id="planDlg" aria-labelledby="planTitle">
   <div class="dlgHead"><h3 id="planTitle">Your plot</h3><button class="ibtn" id="planClose" aria-label="Close"><svg viewBox="0 0 14 14" aria-hidden="true" style="width:14px;height:14px"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
