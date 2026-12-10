@@ -457,6 +457,8 @@
       <div class="slnum"><input type="range" data-k="thin" id="thin" min="0" max="10" step="0.1" value="0"><input type="number" id="thinNum" min="0" max="10" step="0.1" value="0" aria-label="Single-line shapes, mm"><span>mm</span></div>
     </div>
     <div class="file" id="thinNote"></div>
+    <button type="button" class="revert" id="linesRevert">Revert ink and lines to defaults</button>
+    <div class="tip" id="linesRevertTip">Also resets Remove background.</div>
   </details>
   <details open id="textSec" data-for="text"><summary>Text</summary>
     <label>Text<textarea data-k="txt" id="txt" rows="3">Hello</textarea></label>
@@ -480,6 +482,9 @@
     <div class="row"><label>Baseline <b id="hwBaseVal"></b><input type="range" data-k="hwBase" id="hwBase" min="0" max="100" value="0"></label><label>Spacing <b id="hwSpaceVal"></b><input type="range" data-k="hwSpace" id="hwSpace" min="0" max="100" value="0"></label></div>
     <div class="row"><label>Tilt <b id="hwRotVal"></b><input type="range" data-k="hwRot" id="hwRot" min="0" max="100" value="0"></label><label>Size <b id="hwSizeVal"></b><input type="range" data-k="hwSize" id="hwSize" min="0" max="100" value="0"></label></div>
     <div class="row"><label>Wobble <b id="hwWobbleVal"></b><input type="range" data-k="hwWobble" id="hwWobble" min="0" max="100" value="0"></label><label>Seed<div class="rng"><input type="number" data-k="hwSeed" id="hwSeed" min="1" step="1" value="1"><button id="hwRoll" type="button" title="New variation">↻</button></div></label></div>
+    <button type="button" class="revert" id="hwReset">No handwriting variation</button>
+    <button type="button" class="revert" id="textRevert">Revert to defaults</button>
+    <div class="tip">Revert keeps the text you typed.</div>
   </details>
   <details open id="stipSec" data-for="image:stipple"><summary>Stipple</summary>
     <div class="row">
@@ -500,8 +505,10 @@
     <div class="row"><label>Contrast <b id="sContrastVal"></b><input type="range" data-k="sContrast" id="sContrast" min="20" max="300" value="100"></label><label>Midtones (gamma) <b id="sGammaVal"></b><input type="range" data-k="sGamma" id="sGamma" min="0.3" max="3" step="0.05" value="1"></label></div>
     <div class="row"><label>Black point <b id="sBlackVal"></b><input type="range" data-k="sBlack" id="sBlack" min="0" max="90" value="0"></label><label>White point <b id="sWhiteVal"></b><input type="range" data-k="sWhite" id="sWhite" min="10" max="100" value="100"></label></div>
     <div class="row"><label>No dots lighter than <b id="sIgnoreVal"></b><input type="range" data-k="sIgnore" id="sIgnore" min="5" max="100" value="100"></label><label class="check" style="align-self:end"><input type="checkbox" data-k="sInvert" id="sInvert"> Invert</label></div>
+    <button type="button" class="revert" id="toneReset" style="margin-top:6px">Reset tone</button>
     <label>Seed<input type="number" data-k="sSeed" id="sSeed" min="1" step="1" value="1"></label>
     <div class="file" id="sNote"></div>
+    <button type="button" class="revert" id="stipRevert">Revert to defaults</button>
   </details>
   <details open id="genSec" data-for="gen"><summary>Pattern</summary>
     <label>Type<select id="gType" data-k="gType"></select></label>
@@ -643,7 +650,7 @@
     </div>
     <div class="tip">Tip offset: where this pen draws compared with the reference pen (BIC ballpoint in the 9 mm holder = 0, 0). X should stay 0 in every holder; Y depends on the holder and the pen's barrel (Sharpie in the 13 mm holder: 0, −3). Measure a new holder or pen with the holder check.</div>
     <div class="tip">Ballpoints: ink the ball on scrap first; 5–6 sheets underneath help them start.</div>
-    <button class="revert" data-revert="penSec">Revert to defaults</button>
+    <button class="revert" id="penRevert">Revert to preset</button>
   </div>
 </div>
 <dialog id="dispDlg" aria-labelledby="dispTitle">

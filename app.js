@@ -11,6 +11,10 @@ const PRESET_ALIAS = { sharpie13: "marker", medium: "marker", broad: "thickMarke
 for (const [k, p] of Object.entries(PRESETS)) { $("preset").add(new Option(p.name, k)); $("itemPen").add(new Option(p.name, k)); }
 function applyPreset() { const p = PRESETS[$("preset").value]; for (const k of ["penW", "speed", "accel", "dwell", "lift", "tipX", "tipY"]) if (k in p) $(k).value = p[k]; penUI(); }
 function penUI() { const p = PRESETS[$("preset").value]; $("penName").textContent = p ? p.name.split(/[:(]/)[0].trim() : "Pen"; const w = parseFloat($("penW").value); $("penWLab").textContent = isFinite(w) ? w.toFixed(2) + " mm" : ""; }
+// the main pen opens as the last one used in this browser
+const PEN_KEY = "a1plotter-pen";
+function savePen() { try { localStorage.setItem(PEN_KEY, $("preset").value); } catch (e) {} }
+try { const k = localStorage.getItem(PEN_KEY), k2 = PRESET_ALIAS[k] || k; if (PRESETS[k2]) $("preset").value = k2; } catch (e) {}
 applyPreset();
 
 const Z_DRAW = 2.1, COMPRESS = 1.0;
@@ -1304,6 +1308,7 @@ function sectionUI0() {
   }
   if (it.type === "stl") { $("m3edgeRow").hidden = s.m3style !== "edges"; $("m3contRow").hidden = s.m3style !== "contours"; }
   if (it.type === "image") $("bgRows").hidden = !s.bgOn;
+  $("linesRevertTip").hidden = !(it.type === "image" && !it.src.split);
   $("maskPatRows").hidden = !s.maskPat || s.maskPat === "none";
   const sp = it.type === "image" && !!it.src.split;
   $("thrRow").hidden = sp;
@@ -1423,6 +1428,22 @@ for (const [grp, k] of [["lineMode", "lineMode"], ["imgMode", "imgMode"], ["m3st
   };
 let listT = null; function renderListSoon() { clearTimeout(listT); listT = setTimeout(renderList, 250); }
 const textName = t => "Text: " + (String(t).split("\n")[0].trim().slice(0, 24) || "(empty)");
+// section resets: put the listed settings back to the item type's defaults
+function resetKeys(keys) {
+  const it = single(); if (!it) return;
+  const d = { ...FORM_DEF, ...TYPE_DEF[it.type] };
+  for (const k of keys) it.set[k] = JSON.parse(JSON.stringify(d[k]));
+  if (keys.includes("speck") && it.src.splitToken) for (const x of splitMembers(it)) x.set.speck = it.set.speck;   // shared cleanup on split images
+  loadForm(); update(true);
+}
+const secKeys = (sec, skip = []) => [...$(sec).querySelectorAll("[data-k]")].map(e => e.dataset.k).filter(k => !skip.includes(k));
+const HW_KEYS = ["hwBase", "hwSpace", "hwRot", "hwSize", "hwWobble"], TONE_KEYS = ["sContrast", "sGamma", "sBlack", "sWhite", "sIgnore", "sInvert"];
+$("textRevert").onclick = () => resetKeys(secKeys("textSec", ["txt"]));
+$("hwReset").onclick = () => resetKeys(HW_KEYS);
+$("stipRevert").onclick = () => resetKeys(secKeys("stipSec"));
+$("toneReset").onclick = () => resetKeys(TONE_KEYS);
+$("linesRevert").onclick = () => { const it = single(); if (!it) return;
+  resetKeys([...secKeys("inkSec"), ...secKeys("linesSec"), "lineMode", ...(it.type === "image" && !it.src.split ? ["bgOn", "bgTol", "bgLargest"] : [])]); };
 $("hwRoll").onclick = () => { const it = single(); if (!it) return; it.set.hwSeed = 1 + Math.floor(Math.random() * 9999); $("hwSeed").value = it.set.hwSeed; update(false); };
 $("fillRevert").onclick = () => { const it = single(); if (!it) return; for (const e of $("fillSec").querySelectorAll("[data-k]")) it.set[e.dataset.k] = FORM_DEF[e.dataset.k]; if (it.type === "text") it.set.pattern = "hatch"; loadForm(); update(false); };
 
@@ -2088,13 +2109,15 @@ cv.addEventListener("pointercancel", endDrag);
 cv.addEventListener("pointerleave", () => { $("cursorXY").textContent = ""; clearTimeout(reachT); reachT = null; $("reachTip").hidden = true; });
 
 // ---------- global settings ----------
-$("preset").onchange = () => { applyPreset(); update(false); };
+$("preset").onchange = () => { applyPreset(); savePen(); update(false); };
+// Pen: Revert to preset puts back the selected pen's own values (keeps the pen)
+$("penRevert").onclick = () => { applyPreset(); update(false); };
 $("penW").addEventListener("input", penUI);
 for (const id of ["penW", "speed", "accel", "dwell", "lift", "tipX", "tipY", "bedW", "bedH", "offX", "offY", "margin", "clear", "showTravel"]) $(id).addEventListener("input", () => update(false));
 for (const id of ["placement"]) $(id).addEventListener("input", () => { $("expNote").textContent = ""; exportUI(); });
 const GLOBAL_IDS = [...document.querySelectorAll("#penSec input, #penSec select, #machSec input, #machSec select, #expSec input, #expSec select")];
 const DEFAULTS = {};
-for (const sec of ["penSec", "machSec", "expSec"]) DEFAULTS[sec] = [...document.querySelectorAll(`#${sec} input, #${sec} select`)].map(e => [e, readEl(e)]);
+for (const sec of ["machSec", "expSec"]) DEFAULTS[sec] = [...document.querySelectorAll(`#${sec} input, #${sec} select`)].map(e => [e, readEl(e)]);
 for (const b of document.querySelectorAll("[data-revert]")) b.onclick = () => { for (const [e, v] of DEFAULTS[b.dataset.revert]) writeEl(e, v); update(false); };
 
 // ---------- undo / redo ----------
@@ -2125,6 +2148,7 @@ function restore(s) {
   groupNames.clear(); for (const [k, v] of s.groupNames) groupNames.set(k, v);
   groupMasks.clear(); for (const [k, v] of s.groupMasks || []) groupMasks.set(k, { ...v });
   GLOBAL_IDS.forEach((e, i) => writeEl(e, s.globals[i]));
+  savePen();
   drag = null;
   selChanged(); update(true);
   restoring = false;
