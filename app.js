@@ -189,15 +189,17 @@ function fitScale(w, h, M) {
 
 // ---------- inks of a colour-split image (Colour Split Plan, decided Dec 9) ----------
 // Every pixel belongs to exactly one item. A hidden ink hands its pixels to the nearest ink being plotted (Lab);
-// hidden paper stays paper. Specks under Ignore specks join their neighbour here, once for the whole image, so
+// hidden paper (and an ink set to Leave blank) stays paper. Specks under Ignore specks join their neighbour here, once for the whole image, so
 // what one ink skips no other ink draws over. Cached on the split's token.
 const splitMembers = it => items.filter(x => x.src.splitToken === it.src.splitToken);
-const isPaperItem = it => it.src.inkCols.every(j => it.src.split.colours[j].paper);
+const allPaper = it => it.src.inkCols.every(j => it.src.split.colours[j].paper);
+// Leave blank: an ink the user turned into paper. Its area stays empty instead of going to the nearest ink.
+const isPaperItem = it => !!it.set.blank || allPaper(it);
 const inkL = it => { const S = it.src.split; let a = 0, n = 0; for (const j of it.src.inkCols) { const c = S.colours[j]; a += Colours.lab(...hexRgb(c.hex))[0] * c.n; n += c.n; } return n ? a / n : 50; };
 let ownStamp = 0;
 function ownerMap(it) {
   const S = it.src.split, tok = it.src.splitToken, mem = splitMembers(it);
-  const key = mem.map(x => [x.id, x.visible ? 1 : 0, x.src.inkCols.join(".")].join(":")).join("|") + "|" + it.set.speck;
+  const key = mem.map(x => [x.id, x.visible ? 1 : 0, x.set.blank ? 1 : 0, x.src.inkCols.join(".")].join(":")).join("|") + "|" + it.set.speck;
   if (tok._own && tok._own.key === key) return tok._own;
   const labs = S.colours.map(c => Colours.lab(...hexRgb(c.hex))), dl = (a, b) => Math.hypot(labs[a][0] - labs[b][0], labs[a][1] - labs[b][1], labs[a][2] - labs[b][2]);
   const ofCol = new Int16Array(S.colours.length).fill(-1);
@@ -1183,9 +1185,10 @@ function mkRow(o) {
   const ic = document.createElement("span"); ic.className = "ic" + (isG ? " twisty" : ""); ic.textContent = isG ? (collapsed.has(o.grp) ? "▸" : "▾") : ICON[it.type] || "•";
   if (isG) { ic.title = collapsed.has(o.grp) ? "Expand" : "Collapse"; ic.onclick = e => { e.stopPropagation(); collapsed.has(o.grp) ? collapsed.delete(o.grp) : collapsed.add(o.grp); renderList(); }; }
   if (!isG && effMode(it) === "image:stipple") ic.textContent = "⁘";
-  const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = isG ? o.name : it.name; nm.title = (isG ? o.name : it.name) + " (double-click to rename" + (isG ? "; renames every colour in the group)" : ")");
+  if (!isG && it.set.blank) { sw.style.opacity = "0.35"; sw.title = "Left blank: no ink, paper shows · click for preview colour"; }
+  const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = isG ? o.name : it.name + (it.set.blank ? " (blank)" : ""); nm.title = (isG ? o.name : it.name) + " (double-click to rename" + (isG ? "; renames every colour in the group)" : ")");
   const eye = document.createElement("button"); eye.className = "tg" + ((isG ? o.visible : it.visible) ? "" : " off"); eye.innerHTML = EYE_SVG; eye.setAttribute("aria-label", "Show or hide"); eye.title = "Show / hide (hidden items are not plotted)";
-  eye.onclick = e => { e.stopPropagation(); const L = isG ? items.filter(x => x.group === o.grp) : [it], v = !L.every(x => x.visible); for (const x of L) x.visible = v; renderList(); update(false); };
+  eye.onclick = e => { e.stopPropagation(); const L = isG ? items.filter(x => x.group === o.grp) : [it], v = !L.every(x => x.visible); for (const x of L) { x.visible = v; if (v) x.set.blank = false; } renderList(); update(false); };
   const lk = document.createElement("button"); lk.className = "tg" + ((isG ? o.locked : it.locked) ? "" : " off"); lk.innerHTML = LOCK_SVG; lk.setAttribute("aria-label", "Lock"); lk.title = "Lock (can't be moved or picked on the preview)";
   lk.onclick = e => { e.stopPropagation(); const L = isG ? items.filter(x => x.group === o.grp) : [it], v = !L.every(x => x.locked); for (const x of L) x.locked = v; renderList(); update(false); };
   const mk = document.createElement("button"), mOn = isG ? !!(groupMasks.get(o.grp) || {}).maskOn : it.set.maskOn;
@@ -1390,6 +1393,7 @@ function sectionUI0() {
     $("splitOn").checked = sp; $("splitRows").hidden = !sp; $("imgPlain").hidden = sp;
     if (sp) { const S = it.src.split; $("splitN").max = S.max; $("splitN").value = S.colours.length;
       $("splitNVal").textContent = S.colours.length + (S.count ? ` (detected ${S.auto})` : " (detected)"); $("splitAuto").hidden = !S.count; }
+    $("blankRow").hidden = !sp || allPaper(it); $("blankOn").checked = sp && !!it.set.blank;
     $("inkRows").hidden = !sp || isPaperItem(it);
     if (sp && !isPaperItem(it)) inkUI(it);
   }
@@ -1724,6 +1728,8 @@ function resplit(it, count) {
   const keep = list.length > 1 && it.src.split ? list.reduce((b, x) => labD(x.origColour, it.origColour) < labD(b.origColour, it.origColour) ? x : b) : list[list.length - 1];
   sel = new Set([keep.id]); selChanged(); update(true);
 }
+$("blankOn").onchange = () => { const it = single(); if (!it || !it.src.split) return;
+  it.set.blank = $("blankOn").checked; it.visible = !it.set.blank; sectionUI(); renderList(); update(false); };
 $("splitOn").onchange = () => { const it = single(); if (it && it.type === "image") resplit(it, $("splitOn").checked ? 0 : null); };
 $("splitN").oninput = () => { $("splitNVal").textContent = $("splitN").value; };
 $("splitN").onchange = () => { const it = single(); if (!(it && it.src.split)) return; const n = +$("splitN").value; resplit(it, n === it.src.split.auto ? 0 : n); };
@@ -2384,7 +2390,7 @@ function openCtx(x, y) {
   const sep = () => { const d = document.createElement("div"); d.className = "msep"; m.appendChild(d); };
   if (u) { add("Rename…", () => renameUnit(u)); add(u.g != null ? "Mask (whole group)…" : "Mask…", () => openMaskPop(u)); sep(); }
   const vis = L.every(x => x.visible), lck = L.every(x => x.locked);
-  add(vis ? "Hide" : "Show", () => { for (const x of L) x.visible = !vis; renderList(); update(false); });
+  add(vis ? "Hide" : "Show", () => { for (const x of L) { x.visible = !vis; if (!vis) x.set.blank = false; } renderList(); update(false); });
   add(lck ? "Unlock" : "Lock", () => { for (const x of L) x.locked = !lck; renderList(); update(false); });
   add("Duplicate", duplicate, "Ctrl+D");
   if (L.length > 1 && !(u && u.g != null)) add("Group", group, "Ctrl+G");
