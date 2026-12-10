@@ -2470,9 +2470,10 @@ themeUI(); zoomUI(); simUI(); penUI();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => draw(machine()));
 
 // ---------- the bar above the bed: drag by its grip anywhere over the bed area; dropped near the top centre it docks ----------
-const BAR_KEY = "a1plotter-simbar", SNAP = 30, DOCK_TOP = 12;
+// docked = a full-width strip along the top of the bed area, under the header
+const BAR_KEY = "a1plotter-simbar", SNAP = 30, DOCK_H = 45;
 let barPos = null;      // null = docked; {x, y} = top-left in px inside the stage
-function barDock() { const st = $("simBar").parentElement, b = $("simBar"); return { x: (st.clientWidth - b.offsetWidth) / 2, y: DOCK_TOP }; }
+const nearDock = p => p.y <= SNAP;
 function barClamp(p) {
   const st = $("simBar").parentElement, b = $("simBar");
   return { x: Math.max(4, Math.min(st.clientWidth - b.offsetWidth - 4, p.x)), y: Math.max(4, Math.min(st.clientHeight - b.offsetHeight - 4, p.y)) };
@@ -2493,18 +2494,19 @@ try { const v = JSON.parse(localStorage.getItem(BAR_KEY) || "null"); if (v && is
     e.preventDefault(); grip.setPointerCapture(e.pointerId);
     const st = bar.parentElement.getBoundingClientRect(), r = bar.getBoundingClientRect();
     bd = { dx: e.clientX - r.left, dy: e.clientY - r.top, st };
-    const D = barDock(); dock.style.left = D.x + "px"; dock.style.width = bar.offsetWidth + "px"; dock.style.height = bar.offsetHeight + "px";
+    dock.style.height = DOCK_H + "px";
     dock.hidden = false; bar.classList.add("dragging");
     barPos = { x: r.left - st.left, y: r.top - st.top }; barApply();
+    if (bd.dx > bar.offsetWidth - 8) bd.dx = 12;     // leaving the full-width dock: the bar shrinks, keep the grip under the pointer
   });
   grip.addEventListener("pointermove", e => {
     if (!bd) return;
     barPos = barClamp({ x: e.clientX - bd.st.left - bd.dx, y: e.clientY - bd.st.top - bd.dy }); barApply();
-    const D = barDock(); dock.classList.toggle("near", Math.hypot(barPos.x - D.x, barPos.y - D.y) <= SNAP);
+    dock.classList.toggle("near", nearDock(barPos));
   });
   const end = () => {
     if (!bd) return; bd = null;
-    const D = barDock(); if (barPos && Math.hypot(barPos.x - D.x, barPos.y - D.y) <= SNAP) barPos = null;
+    if (barPos && nearDock(barPos)) barPos = null;
     dock.hidden = true; dock.classList.remove("near"); bar.classList.remove("dragging"); barApply(); barSave();
   };
   grip.addEventListener("pointerup", end); grip.addEventListener("pointercancel", end);
