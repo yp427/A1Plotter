@@ -436,9 +436,9 @@
   <details open id="imgSec" data-for="image"><summary>Image</summary>
     <label class="check"><input type="checkbox" id="splitOn"> Split by colour</label>
     <div id="splitRows">
-      <label>Colours: <b id="splitNVal">auto</b><input type="range" id="splitN" min="1" max="12" step="1" value="6"></label>
-      <button type="button" id="splitAuto" class="revert">Back to the detected count</button>
-      <div class="tip">One item per ink. Colours of one hue that differ in lightness (light red, red, dark red) are shades of one ink: one pen, one plate, extra passes for the darker shades. Colours that blend two others along edges join the nearer one. The background colour and light greys and creams start as paper (eye off): turn an eye on to plot that colour. Hide an ink and its area goes to the nearest ink you plot; Leave blank (in its colour swatch) keeps its area as bare paper.</div>
+      <label>Tolerance: <b id="splitTolVal">25</b><input type="range" id="splitTol" min="5" max="60" step="1" value="25"></label>
+      <button type="button" id="splitAuto" class="revert">Back to the default tolerance (25)</button>
+      <div class="tip">Tolerance: how different two colours must be to stay separate. Lower keeps more colours, higher merges more. Colours of different hues (a green and a black) need a bigger gap to merge. One item per ink. Colours of one hue that differ in lightness (light red, red, dark red) are shades of one ink: one pen, one plate, extra passes for the darker shades. Colours that blend two others along edges join the nearer one. The background colour and light greys and creams start as paper (eye off): turn an eye on to plot that colour. Hide an ink and its area goes to the nearest ink you plot; Leave blank (in its colour swatch) keeps its area as bare paper.</div>
     </div>
     <div id="inkRows">
       <label>Shades<select data-k="shades" id="shades"><option value="1">1 (one pass)</option><option value="2">2</option><option value="3">3</option></select></label>

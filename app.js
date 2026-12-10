@@ -54,7 +54,20 @@ const PALETTE = [["Black", "#1d1d1f"], ["Dark grey", "#55565b"], ["Light grey", 
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 // naming only (not in the pen palette): whites and creams, so a paper colour isn't called "Pink"
 const NAME_EXTRA = [["White", "#ffffff"], ["Cream", "#ecdfc4"], ["Dark red", "#8e1414"], ["Light red", "#f46a6a"]];
-function colourName(hex) { const c = hexRgb(hex); let bn = "", bd = Infinity; for (const [n, h] of [...PALETTE, ...NAME_EXTRA]) { const d = hexRgb(h).reduce((s, v, i) => s + (v - c[i]) ** 2, 0); if (d < bd) { bd = d; bn = n; } } return bn; }
+// nearest name by eye (Lab lightness, chroma, hue; hue counts double), so faded colours keep their hue's name
+// (a dull green is "Dark green", not "Dark grey"). A colour with a hue (chroma 8+, not a near-black) never gets a grey's name.
+const lchOf = hex => { const l = Colours.lab(...hexRgb(hex)); return [l[0], Math.hypot(l[1], l[2]), Math.atan2(l[2], l[1])]; };
+function colourName(hex) {
+  const a = lchOf(hex), hued = a[1] >= 8 && !(Math.max(...hexRgb(hex)) <= Colours.NEAR_BLACK && a[1] < Colours.HUELESS);
+  let bn = "", bd = Infinity;
+  for (const [n, h] of [...PALETTE, ...NAME_EXTRA]) {
+    const b = lchOf(h); if (hued && b[1] < 8) continue;
+    const dh = 2 * Math.sqrt(a[1] * b[1]) * Math.sin(((a[2] - b[2] + 3 * Math.PI) % (2 * Math.PI) - Math.PI) / 2);
+    const d = (a[0] - b[0]) ** 2 + 0.5 * (a[1] - b[1]) ** 2 + 2 * dh * dh;
+    if (d < bd) { bd = d; bn = n; }
+  }
+  return bn;
+}
 const itemColour = it => it.colour || it.origColour || "#1d1d1f";
 
 // ---------- items ----------
@@ -1483,9 +1496,8 @@ function sectionUI0() {
   if (im.type === "image") {
     const sp = !!im.src.split, U = splitUnits();
     $("splitOn").checked = sp; $("splitRows").hidden = !sp; $("imgPlain").hidden = sp;
-    if (sp) { const S = im.src.split; $("splitN").max = S.max; $("splitN").value = S.colours.length;
-      $("splitNVal").textContent = S.colours.length + (S.count ? ` (detected ${S.auto})` : " (detected)"); $("splitAuto").hidden = !S.count; }
-    // colour count belongs to one image: off when the selection spans several images
+    if (sp) { const S = im.src.split; $("splitTol").value = S.tol; tolLabel(S.tol, S.colours.length); $("splitAuto").hidden = S.tol === Colours.TOL_DEFAULT; }
+    // tolerance belongs to one image: off when the selection spans several images
     setDis($("splitRows"), U.length > 1);
     $("inkRows").hidden = !sp || isPaperItem(im);
     if (sp && !isPaperItem(im)) inkUI(im);
@@ -1762,10 +1774,10 @@ function splitAnalysis(r) {
 }
 const stripExt = n => n.replace(/\.(png|jpe?g|webp|gif|bmp)$/i, "");
 const labD = (a, b) => { const p = Colours.lab(...hexRgb(a)), q = Colours.lab(...hexRgb(b)); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
-// count 0 = detected count. old = the items being replaced: each new ink keeps the settings of the nearest old one.
+// tol 0 = default tolerance. old = the items being replaced: each new ink keeps the settings of the nearest old one.
 // One item per ink (Colours.inks): colours of one hue are shades of one pen. List order = plot order: lightest first.
-function splitItems(r, name, count, old = [], S = null) {
-  S = S || Colours.split(splitAnalysis(r), count); S.count = count || 0;
+function splitItems(r, name, tol, old = [], S = null) {
+  S = S || Colours.split(splitAnalysis(r), tol);
   const token = {};
   return Colours.inks(S).map(ink => makeInkItem(r, name, S, token, ink.cols, old));
 }
@@ -1821,18 +1833,18 @@ function joinInk(it, target) {
   items = items.filter(x => x !== it);
   inkGroupName(target); sel = new Set([target.id]); closePicker(); selChanged(); update(true);
 }
-// count: null = split off (one item traced on brightness), 0 = detected count, n = that many colours
-// selectAll: keep every new item selected (the colour count was changed from a group or multi-selection)
-function resplit(it, count, selectAll = false) {
+// tol: null = split off (one item traced on brightness), 0 = default tolerance, n = that tolerance (Lab ΔE)
+// selectAll: keep every new item selected (the tolerance was changed from a group or multi-selection)
+function resplit(it, tol, selectAll = false) {
   const tok = it.src.splitToken, old = tok ? items.filter(x => x.src.splitToken === tok) : [it];
   const at = Math.min(...old.map(x => items.indexOf(x))), view = { ...it.view }, name = it.src.baseName || it.name;
   const g0 = old.every(x => x.group != null && x.group === old[0].group) ? old[0].group : null;
   let list;
-  if (count === null) {
+  if (tol === null) {
     const one = newItem("image", name, { raster: it.src.raster, baseName: name });
     one.mmPerUnit = 25.4 / 96; one.set = JSON.parse(JSON.stringify(it.set)); one.set.imgMode = "trace";
     list = [one];
-  } else list = splitItems(it.src.raster, name, count, old);
+  } else list = splitItems(it.src.raster, name, tol, old);
   items = items.filter(x => !old.includes(x));
   const g = list.length > 1 ? (g0 ?? nextGroup++) : null;
   if (g != null && (!groupNames.has(g) || /\(\d+ (colours|inks)\)$/.test(groupNames.get(g)))) groupNames.set(g, `${stripExt(name)} (${list.length} inks)`);
@@ -1843,7 +1855,7 @@ function resplit(it, count, selectAll = false) {
   sel = new Set(selectAll ? [...[...sel].filter(id => byId(id)), ...list.map(x => x.id)] : [keep.id]); selChanged(); update(true);
   return list;
 }
-// split on/off works on every image in the selection; colour count only when the selection is one image
+// split on/off works on every image in the selection; tolerance only when the selection is one image
 $("splitOn").onchange = () => {
   const U = splitUnits(), on = $("splitOn").checked; if (!U.length) return;
   if (!multi()) { resplit(U[0], on ? 0 : null); return; }
@@ -1851,8 +1863,11 @@ $("splitOn").onchange = () => {
   for (const it of U) if (on !== !!it.src.split) made.push(...resplit(it, on ? 0 : null, true)); else made.push(...items.filter(x => x === it || (it.src.splitToken && x.src.splitToken === it.src.splitToken)));
   sel = new Set([...keep, ...made.map(x => x.id)]); selChanged(); update(true);
 };
-$("splitN").oninput = () => { $("splitNVal").textContent = $("splitN").value; };
-$("splitN").onchange = () => { const U = splitUnits(), it = U[0]; if (U.length !== 1 || !it.src.split) return; const n = +$("splitN").value; resplit(it, n === it.src.split.auto ? 0 : n, multi()); };
+// Tolerance: how far apart (by eye, Lab ΔE) two colours must be to stay separate. Lower = more colours.
+// While dragging, the colour count comes from the cheap merge step (no cleanup or tracing).
+function tolLabel(t, n) { $("splitTolVal").textContent = `${t} → ${n} colour${n === 1 ? "" : "s"}`; }
+$("splitTol").oninput = () => { const U = splitUnits(), it = U[0]; if (U.length !== 1 || !it.src.split) return; const t = +$("splitTol").value; tolLabel(t, Colours.countAt(splitAnalysis(it.src.raster), t)); };
+$("splitTol").onchange = () => { const U = splitUnits(), it = U[0]; if (U.length !== 1 || !it.src.split) return; const t = +$("splitTol").value; resplit(it, t === Colours.TOL_DEFAULT ? 0 : t, multi()); };
 $("splitAuto").onclick = () => { const U = splitUnits(), it = U[0]; if (U.length === 1 && it.src.split) resplit(it, 0, multi()); };
 function loadSvgText(text, name) {
   let b;

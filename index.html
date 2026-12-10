@@ -436,9 +436,9 @@
   <details open id="imgSec" data-for="image"><summary>Image</summary>
     <label class="check"><input type="checkbox" id="splitOn"> Split by colour</label>
     <div id="splitRows">
-      <label>Colours: <b id="splitNVal">auto</b><input type="range" id="splitN" min="1" max="12" step="1" value="6"></label>
-      <button type="button" id="splitAuto" class="revert">Back to the detected count</button>
-      <div class="tip">One item per ink. Colours of one hue that differ in lightness (light red, red, dark red) are shades of one ink: one pen, one plate, extra passes for the darker shades. Colours that blend two others along edges join the nearer one. The background colour and light greys and creams start as paper (eye off): turn an eye on to plot that colour. Hide an ink and its area goes to the nearest ink you plot; Leave blank (in its colour swatch) keeps its area as bare paper.</div>
+      <label>Tolerance: <b id="splitTolVal">25</b><input type="range" id="splitTol" min="5" max="60" step="1" value="25"></label>
+      <button type="button" id="splitAuto" class="revert">Back to the default tolerance (25)</button>
+      <div class="tip">Tolerance: how different two colours must be to stay separate. Lower keeps more colours, higher merges more. Colours of different hues (a green and a black) need a bigger gap to merge. One item per ink. Colours of one hue that differ in lightness (light red, red, dark red) are shades of one ink: one pen, one plate, extra passes for the darker shades. Colours that blend two others along edges join the nearer one. The background colour and light greys and creams start as paper (eye off): turn an eye on to plot that colour. Hide an ink and its area goes to the nearest ink you plot; Leave blank (in its colour swatch) keeps its area as bare paper.</div>
     </div>
     <div id="inkRows">
       <label>Shades<select data-k="shades" id="shades"><option value="1">1 (one pass)</option><option value="2">2</option><option value="3">3</option></select></label>
@@ -1829,27 +1829,37 @@ const Colours = (() => {
   }
 
   const labDist = (a, c) => { if (darkImg(a) && darkImg(c)) return 0; const p = lab(...a.map(Math.round)), q = lab(...c.map(Math.round)); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
-  // Stage B: merge real colours (shared rules, or down to `count`), mark paper, clean up.
-  // Returns { colours:[{hex, n, paper, bg}], labels (index into colours), auto, max }.
-  function split(A, count) {
-    const entries = A.real.map(q => ({ key: q.c, v: q.v, n: q.n }));
-    // largest count the rules allow (near-blacks always one), and the automatic count
-    const maxN = cluster(entries, 0, distImg).length;
-    const autoCentres = () => {
-      const cs = cluster(entries, MERGE, distImg);
-      const paper = paperFlags(A, cs), ink = cs.filter((_, i) => !paper[i]), keep = cs.filter((_, i) => paper[i]);
-      return [...keep, ...(ink.length ? foldMinor(ink, MINOR_IMAGE, distImg) : [])];
+  // Image tolerance (Lab ΔE, by eye): two colours merge when closer than `tol`. Colours with a hue (chroma >= 8)
+  // only merge when their hues are within TOL_HUE degrees, and a colour with a hue joins a grey/black only within
+  // half the tolerance, so a green never folds into black or a yellow into grey. Hueless near-blacks are always one.
+  const TOL_DEFAULT = 25, TOL_MIN = 5, TOL_MAX = 60, TOL_HUE = 30, HUE_C = 8;   // chroma from which a colour has a hue
+  function tolMerge(tol) {
+    return (a, c) => {
+      if (darkImg(a) && darkImg(c)) return true;
+      const p = lab(...a.map(Math.round)), q = lab(...c.map(Math.round)), e = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+      if (e > tol) return false;
+      const ca = Math.hypot(p[1], p[2]), cc = Math.hypot(q[1], q[2]);
+      if (ca >= HUE_C && cc >= HUE_C) { const dh = Math.abs(((Math.atan2(p[2], p[1]) - Math.atan2(q[2], q[1])) * 180 / Math.PI % 360 + 540) % 360 - 180); return dh <= TOL_HUE; }
+      if (ca >= HUE_C || cc >= HUE_C) return e <= tol / 2;
+      return true;
     };
-    const auto = autoCentres().length;
-    // other counts: merge the closest pair by eye (Lab, near-blacks still one) (bigger colour kept) until the count fits; more than auto starts from every colour
-    const want = Math.max(1, Math.min(maxN, count || auto));
-    let centres = want <= auto ? autoCentres() : cluster(entries, 0, distImg);
-    while (centres.length > want) {
-      let bi = 0, bj = 1, bd = Infinity;
-      for (let i = 0; i < centres.length; i++) for (let j = i + 1; j < centres.length; j++) { const d = labDist(centres[i].v, centres[j].v); if (d < bd) { bd = d; bi = i; bj = j; } }
-      const [big, small] = centres[bi].n >= centres[bj].n ? [centres[bi], centres[bj]] : [centres[bj], centres[bi]];
-      big.n += small.n; big.members.push(...small.members); centres = centres.filter(c => c !== small);
+  }
+  // colours at a tolerance, before cleanup (cheap: for the slider readout and for split)
+  function centresAt(A, tol) {
+    const ok = tolMerge(tol), centres = [];
+    for (const e of [...A.real].sort((a, c) => c.n - a.n)) {
+      const hit = centres.find(c => ok(e.v, c.v));
+      if (hit) { hit.n += e.n; hit.members.push(e.c); } else centres.push({ key: e.c, v: e.v, n: e.n, members: [e.c] });
     }
+    const paper = paperFlags(A, centres), ink = centres.filter((_, i) => !paper[i]), keep = centres.filter((_, i) => paper[i]);
+    return [...keep, ...(ink.length ? foldMinor(ink, MINOR_IMAGE, labDist) : [])];
+  }
+  const countAt = (A, tol) => centresAt(A, tol || TOL_DEFAULT).length;
+  // Stage B: merge real colours at tolerance `tol` (0 = default), mark paper, clean up.
+  // Returns { colours:[{hex, n, paper, bg}], labels (index into colours), tol }.
+  function split(A, tol) {
+    tol = Math.max(TOL_MIN, Math.min(TOL_MAX, tol || TOL_DEFAULT));
+    const centres = centresAt(A, tol);
     const map = new Uint8Array(256);
     centres.forEach((c, j) => { for (const m of c.members) map[m] = j; });
     const N = A.W * A.H, lb = new Uint8Array(N);
@@ -1859,9 +1869,11 @@ const Colours = (() => {
     for (let i = 0; i < N; i++) n[lb[i]]++;
     const paper = paperFlags(A, centres, lb, map);
     const colours = centres.map((c, j) => ({ hex: rgbHex(c.v), n: n[j], paper: paper[j], bg: j === paper.bg }));
-    return { colours, labels: lb, auto, max: Math.max(maxN, auto), W: A.W, H: A.H, up: A.up };
+    return { colours, labels: lb, tol, W: A.W, H: A.H, up: A.up };
   }
-  // paper: the colour around the image's border, and light neutral colours (whites, creams, light greys)
+  // paper: the colour around the image's border, and light neutral colours (whites, creams, light greys).
+  // Pale tints (chroma 8 and up, e.g. a pale blue) are ink.
+  const PAPER_CHROMA = 8;
   function paperFlags(A, centres, lb, map) {
     if (!lb) { map = new Uint8Array(256); centres.forEach((c, j) => { for (const m of c.members) map[m] = j; }); }
     const { W, H } = A, at = i => lb ? lb[i] : map[A.labels[i]], cnt = new Array(centres.length).fill(0);
@@ -1871,7 +1883,7 @@ const Colours = (() => {
     const top = cnt.indexOf(Math.max(...cnt)), bg = cnt[top] >= 0.4 * tot ? top : -1;
     const flags = centres.map((c, j) => {
       const l = lab(...c.v.map(Math.round));
-      return j === bg || (l[0] > 55 && Math.hypot(l[1], l[2]) < 15);
+      return j === bg || (l[0] > 55 && Math.hypot(l[1], l[2]) < PAPER_CHROMA);
     });
     flags.bg = bg;      // the background: the colour around the image's border (-1 if no colour holds 40% of it)
     return flags;
@@ -1924,18 +1936,18 @@ const Colours = (() => {
     }
   }
   // Inks: ink colours of one hue that differ mainly in lightness are shades of one pen (one item, one plate,
-  // more passes for the darker shades). Two colours share an ink when both have a hue (chroma >= INK_CHROMA)
+  // more passes for the darker shades). Two colours share an ink when both have a hue (chroma >= INK_CHROMA, not a near-black)
   // within INK_HUE degrees, or when both have none (black and greys). Paper colours stay on their own.
   // Returns [{ cols:[colour index, light to dark], paper }], lightest ink first.
-  const INK_HUE = 15, INK_CHROMA = 15;   // red vs orange is ~25 degrees apart: two pens
+  const INK_HUE = 15, INK_CHROMA = 8;   // red vs orange is ~25 degrees apart: two pens
   function inks(S) {
-    const info = S.colours.map((c, j) => { const l = lab(...hexRgb(c.hex)); return { j, L: l[0], C: Math.hypot(l[1], l[2]), h: Math.atan2(l[2], l[1]) * 180 / Math.PI, n: c.n, paper: c.paper }; });
+    const info = S.colours.map((c, j) => { const v = hexRgb(c.hex), l = lab(...v), C = Math.hypot(l[1], l[2]); return { j, L: l[0], C, grey: C < INK_CHROMA || darkImg(v), h: Math.atan2(l[2], l[1]) * 180 / Math.PI, n: c.n, paper: c.paper }; });
     const par = info.map((_, j) => j), find = j => par[j] === j ? j : (par[j] = find(par[j]));
     const ink = info.filter(q => !q.paper);
     for (const a of ink) for (const b of ink) {
       if (a.j >= b.j) continue;
       const dh = Math.abs(((a.h - b.h) % 360 + 540) % 360 - 180);
-      if ((a.C >= INK_CHROMA && b.C >= INK_CHROMA && dh <= INK_HUE) || (a.C < INK_CHROMA && b.C < INK_CHROMA)) par[find(a.j)] = find(b.j);
+      if ((!a.grey && !b.grey && dh <= INK_HUE) || (a.grey && b.grey)) par[find(a.j)] = find(b.j);
     }
     const groups = new Map();
     for (const q of info) { const r = q.paper ? "p" + q.j : find(q.j); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(q); }
@@ -1946,7 +1958,7 @@ const Colours = (() => {
   // luminance-style mask for Trace: 0 where the pixel is colour j, 1 elsewhere
   function mask(S, j) { const m = new Float32Array(S.W * S.H); for (let i = 0; i < m.length; i++) m[i] = S.labels[i] === j ? 0 : 1; return m; }
   const chroma = hex => { const l = lab(...hexRgb(hex)); return Math.hypot(l[1], l[2]); };
-  return { MERGE, NEAR_BLACK, HUELESS, MINOR_SVG, MINOR_IMAGE, dist, distImg, inks, cluster, foldMinor, mergeSvg, analyse, split, mask, lab, chroma, rgbHex };
+  return { MERGE, NEAR_BLACK, HUELESS, TOL_DEFAULT, TOL_MIN, TOL_MAX, countAt, MINOR_SVG, MINOR_IMAGE, dist, distImg, inks, cluster, foldMinor, mergeSvg, analyse, split, mask, lab, chroma, rgbHex };
 })();
 if (typeof module !== "undefined") module.exports = Colours;
 
@@ -3489,7 +3501,20 @@ const PALETTE = [["Black", "#1d1d1f"], ["Dark grey", "#55565b"], ["Light grey", 
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 // naming only (not in the pen palette): whites and creams, so a paper colour isn't called "Pink"
 const NAME_EXTRA = [["White", "#ffffff"], ["Cream", "#ecdfc4"], ["Dark red", "#8e1414"], ["Light red", "#f46a6a"]];
-function colourName(hex) { const c = hexRgb(hex); let bn = "", bd = Infinity; for (const [n, h] of [...PALETTE, ...NAME_EXTRA]) { const d = hexRgb(h).reduce((s, v, i) => s + (v - c[i]) ** 2, 0); if (d < bd) { bd = d; bn = n; } } return bn; }
+// nearest name by eye (Lab lightness, chroma, hue; hue counts double), so faded colours keep their hue's name
+// (a dull green is "Dark green", not "Dark grey"). A colour with a hue (chroma 8+, not a near-black) never gets a grey's name.
+const lchOf = hex => { const l = Colours.lab(...hexRgb(hex)); return [l[0], Math.hypot(l[1], l[2]), Math.atan2(l[2], l[1])]; };
+function colourName(hex) {
+  const a = lchOf(hex), hued = a[1] >= 8 && !(Math.max(...hexRgb(hex)) <= Colours.NEAR_BLACK && a[1] < Colours.HUELESS);
+  let bn = "", bd = Infinity;
+  for (const [n, h] of [...PALETTE, ...NAME_EXTRA]) {
+    const b = lchOf(h); if (hued && b[1] < 8) continue;
+    const dh = 2 * Math.sqrt(a[1] * b[1]) * Math.sin(((a[2] - b[2] + 3 * Math.PI) % (2 * Math.PI) - Math.PI) / 2);
+    const d = (a[0] - b[0]) ** 2 + 0.5 * (a[1] - b[1]) ** 2 + 2 * dh * dh;
+    if (d < bd) { bd = d; bn = n; }
+  }
+  return bn;
+}
 const itemColour = it => it.colour || it.origColour || "#1d1d1f";
 
 // ---------- items ----------
@@ -4918,9 +4943,8 @@ function sectionUI0() {
   if (im.type === "image") {
     const sp = !!im.src.split, U = splitUnits();
     $("splitOn").checked = sp; $("splitRows").hidden = !sp; $("imgPlain").hidden = sp;
-    if (sp) { const S = im.src.split; $("splitN").max = S.max; $("splitN").value = S.colours.length;
-      $("splitNVal").textContent = S.colours.length + (S.count ? ` (detected ${S.auto})` : " (detected)"); $("splitAuto").hidden = !S.count; }
-    // colour count belongs to one image: off when the selection spans several images
+    if (sp) { const S = im.src.split; $("splitTol").value = S.tol; tolLabel(S.tol, S.colours.length); $("splitAuto").hidden = S.tol === Colours.TOL_DEFAULT; }
+    // tolerance belongs to one image: off when the selection spans several images
     setDis($("splitRows"), U.length > 1);
     $("inkRows").hidden = !sp || isPaperItem(im);
     if (sp && !isPaperItem(im)) inkUI(im);
@@ -5197,10 +5221,10 @@ function splitAnalysis(r) {
 }
 const stripExt = n => n.replace(/\.(png|jpe?g|webp|gif|bmp)$/i, "");
 const labD = (a, b) => { const p = Colours.lab(...hexRgb(a)), q = Colours.lab(...hexRgb(b)); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
-// count 0 = detected count. old = the items being replaced: each new ink keeps the settings of the nearest old one.
+// tol 0 = default tolerance. old = the items being replaced: each new ink keeps the settings of the nearest old one.
 // One item per ink (Colours.inks): colours of one hue are shades of one pen. List order = plot order: lightest first.
-function splitItems(r, name, count, old = [], S = null) {
-  S = S || Colours.split(splitAnalysis(r), count); S.count = count || 0;
+function splitItems(r, name, tol, old = [], S = null) {
+  S = S || Colours.split(splitAnalysis(r), tol);
   const token = {};
   return Colours.inks(S).map(ink => makeInkItem(r, name, S, token, ink.cols, old));
 }
@@ -5256,18 +5280,18 @@ function joinInk(it, target) {
   items = items.filter(x => x !== it);
   inkGroupName(target); sel = new Set([target.id]); closePicker(); selChanged(); update(true);
 }
-// count: null = split off (one item traced on brightness), 0 = detected count, n = that many colours
-// selectAll: keep every new item selected (the colour count was changed from a group or multi-selection)
-function resplit(it, count, selectAll = false) {
+// tol: null = split off (one item traced on brightness), 0 = default tolerance, n = that tolerance (Lab ΔE)
+// selectAll: keep every new item selected (the tolerance was changed from a group or multi-selection)
+function resplit(it, tol, selectAll = false) {
   const tok = it.src.splitToken, old = tok ? items.filter(x => x.src.splitToken === tok) : [it];
   const at = Math.min(...old.map(x => items.indexOf(x))), view = { ...it.view }, name = it.src.baseName || it.name;
   const g0 = old.every(x => x.group != null && x.group === old[0].group) ? old[0].group : null;
   let list;
-  if (count === null) {
+  if (tol === null) {
     const one = newItem("image", name, { raster: it.src.raster, baseName: name });
     one.mmPerUnit = 25.4 / 96; one.set = JSON.parse(JSON.stringify(it.set)); one.set.imgMode = "trace";
     list = [one];
-  } else list = splitItems(it.src.raster, name, count, old);
+  } else list = splitItems(it.src.raster, name, tol, old);
   items = items.filter(x => !old.includes(x));
   const g = list.length > 1 ? (g0 ?? nextGroup++) : null;
   if (g != null && (!groupNames.has(g) || /\(\d+ (colours|inks)\)$/.test(groupNames.get(g)))) groupNames.set(g, `${stripExt(name)} (${list.length} inks)`);
@@ -5278,7 +5302,7 @@ function resplit(it, count, selectAll = false) {
   sel = new Set(selectAll ? [...[...sel].filter(id => byId(id)), ...list.map(x => x.id)] : [keep.id]); selChanged(); update(true);
   return list;
 }
-// split on/off works on every image in the selection; colour count only when the selection is one image
+// split on/off works on every image in the selection; tolerance only when the selection is one image
 $("splitOn").onchange = () => {
   const U = splitUnits(), on = $("splitOn").checked; if (!U.length) return;
   if (!multi()) { resplit(U[0], on ? 0 : null); return; }
@@ -5286,8 +5310,11 @@ $("splitOn").onchange = () => {
   for (const it of U) if (on !== !!it.src.split) made.push(...resplit(it, on ? 0 : null, true)); else made.push(...items.filter(x => x === it || (it.src.splitToken && x.src.splitToken === it.src.splitToken)));
   sel = new Set([...keep, ...made.map(x => x.id)]); selChanged(); update(true);
 };
-$("splitN").oninput = () => { $("splitNVal").textContent = $("splitN").value; };
-$("splitN").onchange = () => { const U = splitUnits(), it = U[0]; if (U.length !== 1 || !it.src.split) return; const n = +$("splitN").value; resplit(it, n === it.src.split.auto ? 0 : n, multi()); };
+// Tolerance: how far apart (by eye, Lab ΔE) two colours must be to stay separate. Lower = more colours.
+// While dragging, the colour count comes from the cheap merge step (no cleanup or tracing).
+function tolLabel(t, n) { $("splitTolVal").textContent = `${t} → ${n} colour${n === 1 ? "" : "s"}`; }
+$("splitTol").oninput = () => { const U = splitUnits(), it = U[0]; if (U.length !== 1 || !it.src.split) return; const t = +$("splitTol").value; tolLabel(t, Colours.countAt(splitAnalysis(it.src.raster), t)); };
+$("splitTol").onchange = () => { const U = splitUnits(), it = U[0]; if (U.length !== 1 || !it.src.split) return; const t = +$("splitTol").value; resplit(it, t === Colours.TOL_DEFAULT ? 0 : t, multi()); };
 $("splitAuto").onclick = () => { const U = splitUnits(), it = U[0]; if (U.length === 1 && it.src.split) resplit(it, 0, multi()); };
 function loadSvgText(text, name) {
   let b;
